@@ -22,6 +22,7 @@ import {
   type SessionDoc,
   type StudyPlan,
 } from "@/lib/types";
+import { listSessionGroups } from "@/lib/groups";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const URL_TTL = 60 * 60 * 6;
@@ -62,7 +63,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
   const user = await requireUser();
   const supabase = await createClient();
 
-  const [role, keyInfo, session, docs, plan, memory, messages, saved] = await Promise.all([
+  const [role, keyInfo, session, docs, plan, memory, messages, saved, sessionGroups] = await Promise.all([
     getCurrentRole(),
     getKeyInfo(supabase, user.id, id),
     // "*": draft_goal only exists once migration 0024 has run.
@@ -89,6 +90,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       .eq("session_id", id)
       .order("created_at", { ascending: false })
       .limit(100),
+    listSessionGroups(id),
   ]);
   if (!session.data) notFound();
 
@@ -104,16 +106,37 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
     status: string;
     updated_at: string;
   }[];
-  const docIds = docRows.map((d) => d.id);
+  // Docs pulled in via groups (deduplicated against direct docs)
+  const directDocIds = new Set(docRows.map((d) => d.id));
+  type GroupDocRow = { id: string; title: string; storage_path: string | null; source_url: string | null; meta: PaperDocMeta | null; page_count: number; last_page: number; position: number; status: string; updated_at: string; group_id: string | null; group_name: string | null };
+  const groupDocRows: GroupDocRow[] = [];
+  for (const group of sessionGroups) {
+    const { data: gDocs } = await supabase
+      .from("document_group_docs")
+      .select("position, documents(id, title, storage_path, page_count, last_page, status, updated_at, source_url, meta)")
+      .eq("group_id", group.id)
+      .order("position");
+    for (const gd of gDocs ?? []) {
+      const d = (gd as unknown as { position: number; documents: Omit<GroupDocRow, "group_id" | "group_name" | "position"> }).documents;
+      if (!d || directDocIds.has(d.id)) continue; // skip duplicates
+      groupDocRows.push({ ...d, position: gd.position, group_id: group.id, group_name: group.name });
+    }
+  }
+
+  const allDocRows = [
+    ...docRows.map(d => ({ ...d, group_id: null as null, group_name: null as null })),
+    ...groupDocRows,
+  ];
+  const docIds = allDocRows.map((d) => d.id);
 
   const isExam = session.data.kind === "exam";
   const [topics, signed, highlights, reviews, attempts] = await Promise.all([
     plan.data
       ? supabase.from("plan_topics").select("*").eq("plan_id", plan.data.id).order("position")
       : Promise.resolve({ data: [] }),
-    docRows.some((d) => d.storage_path)
+    allDocRows.some((d) => d.storage_path)
       ? supabase.storage.from("documents").createSignedUrls(
-          docRows.flatMap((d) => (d.storage_path ? [d.storage_path] : [])),
+          allDocRows.flatMap((d) => (d.storage_path ? [d.storage_path] : [])),
           URL_TTL,
         )
       : Promise.resolve({ data: [] }),
@@ -128,7 +151,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
   ]);
 
   const urls = new Map((signed.data ?? []).map((s) => [s.path, s.signedUrl]));
-  const sessionDocs: SessionDoc[] = docRows
+  const sessionDocs: SessionDoc[] = allDocRows
     // Keep papers without a PDF (added by arXiv ID / DOI); drop PDFs whose file is missing.
     .filter((d) => !d.storage_path || urls.get(d.storage_path))
     .map((d, i) => ({
@@ -142,10 +165,12 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       hasPdf: Boolean(d.storage_path),
       sourceUrl: d.source_url,
       meta: d.meta ?? {},
+      groupId: d.group_id,
+      groupName: d.group_name,
     }));
 
   // Reopen the PDF the student was reading most recently.
-  const recent = [...docRows].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+  const recent = [...allDocRows].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   const m = memory.data as LearnerMemory | null;
 
   return (
@@ -176,6 +201,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
         initialKey={keyInfo}
         initialReviews={(reviews.data ?? []) as PaperReview[]}
         initialAttempts={(attempts.data ?? []) as Attempt[]}
+        initialGroups={sessionGroups}
       />
     </>
   );

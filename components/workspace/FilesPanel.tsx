@@ -1,8 +1,9 @@
 "use client";
 
 import { ghostButtonClass, Eyebrow } from "@/components/ui";
-import type { SessionDoc } from "@/lib/types";
+import type { GroupSummary, SessionDoc } from "@/lib/types";
 import { ToAddSection, type ToAddProps } from "./ToAddSection";
+import { GroupsPanel } from "./GroupsPanel";
 
 // A file on its way in: waiting its turn, being read and indexed, or failed
 // (with Retry). Done ones simply appear in the list below.
@@ -23,12 +24,14 @@ export type FilesProps = {
   onCloseTab: (doc: SessionDoc) => void;
   onDelete: (doc: SessionDoc) => void;
   paperIds?: Set<string>; // study sessions: which files are papers (shown, not switched)
+  sessionId?: string;
+  initialGroups?: GroupSummary[];
 };
 
 // Every file in the session (PDFs, and slides or documents converted to
 // PDF), open as a tab or not. The tabs above the viewer are only what's
 // open; this is where files are opened, closed and deleted.
-export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers, uploads, onRetry, onDismiss, later, onOpen, onCloseTab, onDelete, paperIds }: FilesProps) {
+export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers, uploads, onRetry, onDismiss, later, onOpen, onCloseTab, onDelete, paperIds, sessionId, initialGroups = [] }: FilesProps) {
   const openCount = docs.filter((d) => open.has(d.id)).length;
   return (
     <div className="h-full overflow-y-auto px-6 py-6">
@@ -96,6 +99,7 @@ export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers,
             const isOpen = open.has(d.id);
             const viewing = isOpen && d.id === activeId;
             const isPaperDoc = paperIds?.has(d.id);
+            const isGroupDoc = Boolean(d.groupId);
             return (
               <li key={d.id} className={`group flex items-start gap-2.5 px-3 py-2.5 ${viewing ? "bg-brand-faint" : ""}`}>
                 <span className={`mt-0.5 shrink-0 rounded px-1 font-mono text-xs ${viewing ? "bg-ink text-on-ink" : "border border-ink/30 text-muted"}`}>{d.label}</span>
@@ -119,15 +123,17 @@ export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers,
                           Open
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onDelete(d)}
-                        aria-label={`Delete ${d.title}`}
-                        title="Delete it from the session"
-                        className="rounded px-1.5 py-0.5 text-muted transition hover:bg-danger/10 hover:text-danger"
-                      >
-                        Delete
-                      </button>
+                      {!isGroupDoc && (
+                        <button
+                          type="button"
+                          onClick={() => onDelete(d)}
+                          aria-label={`Delete ${d.title}`}
+                          title="Delete it from the session"
+                          className="rounded px-1.5 py-0.5 text-muted transition hover:bg-danger/10 hover:text-danger"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -135,6 +141,14 @@ export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers,
             );
           })}
         </ul>
+      )}
+
+      {sessionId && (
+        <GroupsPanel
+          sessionId={sessionId}
+          docs={docs}
+          initialGroups={initialGroups}
+        />
       )}
     </div>
   );

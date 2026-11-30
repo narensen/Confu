@@ -1,5 +1,40 @@
 export type OutlineItem = { title: string; page: number; level: number };
 
+// ---------------------------------------------------------------------------
+// Document groups: a chapter / file can belong to multiple sessions via groups.
+// ---------------------------------------------------------------------------
+
+export type DocumentGroup = {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Which documents are in a group, in order. */
+export type DocumentGroupDoc = {
+  group_id: string;
+  document_id: string;
+  position: number;
+  added_at: string;
+};
+
+/** Which groups are attached to which sessions. */
+export type SessionGroup = {
+  session_id: string;
+  group_id: string;
+  position: number;
+  added_at: string;
+};
+
+/** A group as returned from the library view: enriched with its doc count and the sessions it belongs to. */
+export type GroupSummary = DocumentGroup & {
+  doc_count: number;
+  session_ids: string[];
+};
+
 export type StudySession = { id: string; title: string; created_at: string; updated_at: string };
 
 export type DocumentRow = {
@@ -32,6 +67,9 @@ export type SessionDoc = {
   hasPdf: boolean;
   sourceUrl: string | null; // landing page (arXiv, doi.org, …) for papers added by identifier
   meta: PaperDocMeta;
+  /** Set when this doc was pulled in through a group rather than being directly uploaded to this session. */
+  groupId?: string | null;
+  groupName?: string | null;
 };
 
 export type PaperDocMeta = {

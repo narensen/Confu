@@ -57,6 +57,7 @@ import type { HighlightColor } from "@/lib/highlights";
 import { DocTabs } from "./DocTabs";
 import { KeyGate } from "./KeyGate";
 import type { UploadItem } from "./FilesPanel";
+import type { GroupSummary } from "@/lib/types";
 import { AudioBar } from "./AudioBar";
 import { RecallCheck, recallOffered } from "./RecallCheck";
 import { ShortcutsDialog } from "./Shortcuts";
@@ -90,6 +91,8 @@ type Props = {
   initialReviews: PaperReview[];
   // Exam sessions: past practice answers.
   initialAttempts: Attempt[];
+  // Groups: chapters shared across sessions
+  initialGroups?: GroupSummary[];
 };
 
 export type SendRequest = {
@@ -148,6 +151,7 @@ export function Workspace({
   initialKey,
   initialReviews,
   initialAttempts,
+  initialGroups = [],
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const [docs, setDocs] = useState(initialDocs);
@@ -1727,6 +1731,8 @@ export function Workspace({
       onCloseTab: closeDocTab,
       onDelete: removePdf,
       paperIds: isPaper || isExam ? undefined : paperIds,
+      sessionId: session.id,
+      initialGroups,
     },
     draftGoal: session.draftGoal ?? "",
     setup: { upload: uploading, incoming, settled: uploadsSettled, job: planJob, setJob: setPlanJob },
