@@ -26,12 +26,13 @@ export type FilesProps = {
   paperIds?: Set<string>; // study sessions: which files are papers (shown, not switched)
   sessionId?: string;
   initialGroups?: GroupSummary[];
+  onBulkUploadToGroup?: (groupId: string, files: File[]) => void;
 };
 
 // Every file in the session (PDFs, and slides or documents converted to
 // PDF), open as a tab or not. The tabs above the viewer are only what's
 // open; this is where files are opened, closed and deleted.
-export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers, uploads, onRetry, onDismiss, later, onOpen, onCloseTab, onDelete, paperIds, sessionId, initialGroups = [] }: FilesProps) {
+export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers, uploads, onRetry, onDismiss, later, onOpen, onCloseTab, onDelete, paperIds, sessionId, initialGroups = [], onBulkUploadToGroup }: FilesProps) {
   const openCount = docs.filter((d) => open.has(d.id)).length;
   return (
     <div className="h-full overflow-y-auto px-6 py-6">
@@ -148,6 +149,7 @@ export function FilesPanel({ docs, activeId, open, addLabel, onAdd, onAddPapers,
           sessionId={sessionId}
           docs={docs}
           initialGroups={initialGroups}
+          onBulkUploadToGroup={onBulkUploadToGroup}
         />
       )}
     </div>

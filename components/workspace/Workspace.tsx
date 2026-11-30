@@ -58,6 +58,7 @@ import { DocTabs } from "./DocTabs";
 import { KeyGate } from "./KeyGate";
 import type { UploadItem } from "./FilesPanel";
 import type { GroupSummary } from "@/lib/types";
+import { addDocumentToGroup } from "@/lib/groups";
 import { AudioBar } from "./AudioBar";
 import { RecallCheck, recallOffered } from "./RecallCheck";
 import { ShortcutsDialog } from "./Shortcuts";
@@ -1733,6 +1734,12 @@ export function Workspace({
       paperIds: isPaper || isExam ? undefined : paperIds,
       sessionId: session.id,
       initialGroups,
+      onBulkUploadToGroup: async (groupId: string, files: File[]) => {
+        const added = await addPdfs(files);
+        for (const doc of added) {
+          await addDocumentToGroup(groupId, doc.id);
+        }
+      },
     },
     draftGoal: session.draftGoal ?? "",
     setup: { upload: uploading, incoming, settled: uploadsSettled, job: planJob, setJob: setPlanJob },
