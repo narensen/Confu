@@ -58,7 +58,7 @@ import { DocTabs } from "./DocTabs";
 import { KeyGate } from "./KeyGate";
 import type { UploadItem } from "./FilesPanel";
 import type { GroupSummary } from "@/lib/types";
-import { addDocumentToGroup } from "@/lib/groups";
+import { addDocumentToGroup, loadGroupDocs } from "@/lib/groups";
 import { AudioBar } from "./AudioBar";
 import { RecallCheck, recallOffered } from "./RecallCheck";
 import { ShortcutsDialog } from "./Shortcuts";
@@ -156,6 +156,7 @@ export function Workspace({
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const [docs, setDocs] = useState(initialDocs);
+  const [groups, setGroups] = useState<GroupSummary[]>(initialGroups);
   const [activeDocId, setActiveDocId] = useState(initialDocId);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [addPaperOpen, setAddPaperOpen] = useState(false);
@@ -938,7 +939,7 @@ export function Workspace({
             if (!doc) continue;
             added.push(doc);
             // Each is listed as soon as it's indexed, not after the whole batch.
-            setDocs((list) => relabel([...list, doc]));
+            setDocs((list) => (list.some((x) => x.id === doc.id) ? list : relabel([...list, doc])));
           }
         } catch (err) {
           const message = err instanceof Error ? err.message : "Couldn't add that.";
@@ -1110,6 +1111,13 @@ export function Workspace({
       if (res.error) return toast(res.error, "error");
       const remaining = relabel(docs.filter((d) => d.id !== doc.id));
       setDocs(remaining);
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (!g.document_ids.includes(doc.id)) return g;
+          const document_ids = g.document_ids.filter((id) => id !== doc.id);
+          return { ...g, document_ids, doc_count: document_ids.length };
+        }),
+      );
       setHighlights((list) => list.filter((h) => h.document_id !== doc.id));
       setTopics((list) => list.map((t) => (t.document_id === doc.id ? { ...t, document_id: null } : t)));
       if (activeDoc?.id === doc.id) {
@@ -1132,6 +1140,83 @@ export function Workspace({
       }
     },
     [activeDoc?.id, openDocs, session.id],
+  );
+
+  // Pull in chapters from a freshly attached group without disturbing open tabs or duplicating docs.
+  const syncAttachedGroupDocs = useCallback(
+    async (groupId: string) => {
+      if (groupId.startsWith("temp-")) return;
+      const fetched = await loadGroupDocs(groupId, docIds.current);
+      if (!fetched.length) return;
+      keepTabs(session.id, docIds.current);
+      setDocs((list) => {
+        const existing = new Set(list.map((d) => d.id));
+        const additions = fetched.filter((d) => !existing.has(d.id));
+        return additions.length ? relabel([...list, ...additions]) : list;
+      });
+    },
+    [session.id],
+  );
+
+  // Drop foreign group-only chapters when their group is detached, deleted, or has them removed.
+  const reconcileGroupDocs = useCallback(
+    (nextGroups: GroupSummary[]) => {
+      const covered = new Set(
+        nextGroups
+          .filter((g) => g.session_ids.includes(session.id))
+          .flatMap((g) => g.document_ids),
+      );
+      setDocs((list) => {
+        const filtered = list.filter((d) => !d.fromGroup || covered.has(d.id));
+        if (filtered.length === list.length) return list;
+        if (activeDoc?.id && !filtered.some((d) => d.id === activeDoc.id)) {
+          setGoTo(null);
+          setActiveDocId(filtered[0]?.id ?? null);
+        }
+        return relabel(filtered);
+      });
+    },
+    [activeDoc?.id, session.id],
+  );
+
+  // Upload PDFs into this session and immediately link them to a group.
+  const bulkUploadToGroup = useCallback(
+    async (groupId: string, files: File[]) => {
+      if (groupId.startsWith("temp-")) return;
+      const added = await addPdfs(files);
+      if (!added.length) return;
+
+      const addedIds = added.map((d) => d.id);
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (g.id !== groupId) return g;
+          const nextIds = [...g.document_ids];
+          for (const id of addedIds) {
+            if (!nextIds.includes(id)) nextIds.push(id);
+          }
+          return { ...g, document_ids: nextIds, doc_count: nextIds.length };
+        }),
+      );
+
+      const failedIds = new Set<string>();
+      for (const doc of added) {
+        const { error } = await addDocumentToGroup(groupId, doc.id);
+        if (error) {
+          failedIds.add(doc.id);
+          toast(`Couldn't add “${doc.title}” to the group.`, "error");
+        }
+      }
+      if (failedIds.size) {
+        setGroups((prev) =>
+          prev.map((g) => {
+            if (g.id !== groupId) return g;
+            const nextIds = g.document_ids.filter((id) => !failedIds.has(id));
+            return { ...g, document_ids: nextIds, doc_count: nextIds.length };
+          }),
+        );
+      }
+    },
+    [addPdfs],
   );
 
   const setTopicStatus = useCallback(
@@ -1733,17 +1818,11 @@ export function Workspace({
       onDelete: removePdf,
       paperIds: isPaper || isExam ? undefined : paperIds,
       sessionId: session.id,
-      initialGroups,
-      onBulkUploadToGroup: async (groupId: string, files: File[]) => {
-        const added = await addPdfs(files);
-        if (!added.length) return;
-        const groupName = initialGroups.find((g) => g.id === groupId)?.name ?? null;
-        for (const doc of added) {
-          await addDocumentToGroup(groupId, doc.id);
-        }
-        const addedIds = new Set(added.map((d) => d.id));
-        setDocs((list) => list.map((d) => (addedIds.has(d.id) ? { ...d, groupId, groupName } : d)));
-      },
+      groups,
+      onGroupsChange: setGroups,
+      onGroupAttached: syncAttachedGroupDocs,
+      onReconcileGroupDocs: reconcileGroupDocs,
+      onBulkUploadToGroup: bulkUploadToGroup,
     },
     draftGoal: session.draftGoal ?? "",
     setup: { upload: uploading, incoming, settled: uploadsSettled, job: planJob, setJob: setPlanJob },

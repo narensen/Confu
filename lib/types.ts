@@ -29,9 +29,10 @@ export type SessionGroup = {
   added_at: string;
 };
 
-/** A group as returned from the library view: enriched with its doc count and the sessions it belongs to. */
+/** A group as returned from the library view: enriched with its ordered doc ids, doc count, and attached sessions. */
 export type GroupSummary = DocumentGroup & {
   doc_count: number;
+  document_ids: string[];
   session_ids: string[];
 };
 
@@ -67,7 +68,9 @@ export type SessionDoc = {
   hasPdf: boolean;
   sourceUrl: string | null; // landing page (arXiv, doi.org, …) for papers added by identifier
   meta: PaperDocMeta;
-  /** Set when this doc was pulled in through a group rather than being directly uploaded to this session. */
+  /** True when this doc belongs to another session and is only present here via an attached group. */
+  fromGroup?: boolean;
+  /** Primary group metadata when pulled in via a group. */
   groupId?: string | null;
   groupName?: string | null;
 };

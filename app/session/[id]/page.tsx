@@ -106,27 +106,59 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
     status: string;
     updated_at: string;
   }[];
-  // Docs pulled in via attached groups (deduplicated against direct docs and other groups)
+  // Docs pulled in via attached groups (single batched query, deduplicated against direct docs and other groups)
   const sessionGroups = allGroups.filter((g) => g.session_ids.includes(id));
   const seenDocIds = new Set(docRows.map((d) => d.id));
-  type GroupDocRow = { id: string; title: string; storage_path: string | null; source_url: string | null; meta: PaperDocMeta | null; page_count: number; last_page: number; position: number; status: string; updated_at: string; group_id: string | null; group_name: string | null };
+  type GroupDocRow = {
+    id: string;
+    title: string;
+    storage_path: string | null;
+    source_url: string | null;
+    meta: PaperDocMeta | null;
+    page_count: number;
+    last_page: number;
+    position: number;
+    status: string;
+    updated_at: string;
+    from_group: boolean;
+    group_id: string | null;
+    group_name: string | null;
+  };
   const groupDocRows: GroupDocRow[] = [];
-  for (const group of sessionGroups) {
+  if (sessionGroups.length > 0) {
+    const groupOrder = new Map(sessionGroups.map((g, idx) => [g.id, { idx, name: g.name }]));
     const { data: gDocs } = await supabase
       .from("document_group_docs")
-      .select("position, documents(id, title, storage_path, page_count, last_page, status, updated_at, source_url, meta)")
-      .eq("group_id", group.id)
-      .order("position");
-    for (const gd of gDocs ?? []) {
-      const d = (gd as unknown as { position: number; documents: Omit<GroupDocRow, "group_id" | "group_name" | "position"> }).documents;
-      if (!d || seenDocIds.has(d.id)) continue; // skip duplicates
+      .select("group_id, position, documents(id, title, storage_path, page_count, last_page, status, updated_at, source_url, meta)")
+      .in(
+        "group_id",
+        sessionGroups.map((g) => g.id),
+      )
+      .order("position")
+      .order("added_at");
+
+    const sorted = (gDocs ?? []).slice().sort((a, b) => {
+      const ga = groupOrder.get(a.group_id)?.idx ?? 0;
+      const gb = groupOrder.get(b.group_id)?.idx ?? 0;
+      return ga - gb || a.position - b.position;
+    });
+
+    for (const gd of sorted) {
+      const d = (gd as unknown as { group_id: string; position: number; documents: Omit<GroupDocRow, "from_group" | "group_id" | "group_name" | "position"> | null }).documents;
+      if (!d || seenDocIds.has(d.id)) continue;
       seenDocIds.add(d.id);
-      groupDocRows.push({ ...d, position: gd.position, group_id: group.id, group_name: group.name });
+      groupDocRows.push({
+        ...d,
+        position: gd.position,
+        from_group: true,
+        group_id: gd.group_id,
+        group_name: groupOrder.get(gd.group_id)?.name ?? null,
+      });
     }
   }
 
-  const allDocRows = [
-    ...docRows.map(d => ({ ...d, group_id: null as null, group_name: null as null })),
+  const allDocRows: GroupDocRow[] = [
+    ...docRows.map((d) => ({ ...d, from_group: false, group_id: null, group_name: null })),
     ...groupDocRows,
   ];
   const docIds = allDocRows.map((d) => d.id);
@@ -167,6 +199,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       hasPdf: Boolean(d.storage_path),
       sourceUrl: d.source_url,
       meta: d.meta ?? {},
+      fromGroup: d.from_group,
       groupId: d.group_id,
       groupName: d.group_name,
     }));

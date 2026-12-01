@@ -40,7 +40,7 @@
   --brand-soft: #fef9c3; /* a yellow notice or selected row */
   --brand-faint: #fefce8;
   --on-ink: #ffffff;     /* text and fills on an ink surface (primary buttons) */
-  --focus: #2563eb;      /* the keyboard focus outline: blue reads on ink, paper and yellow */
+  --focus: color-mix(in srgb, var(--ink) 40%, transparent); /* neutral keyboard focus outline */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -69,7 +69,7 @@
     --shadow: #0a0a09;
     --stroke: #323230;
     --on-ink: #161614;
-    --focus: #60a5fa;
+    --focus: color-mix(in srgb, var(--ink) 45%, transparent);
     --brand-soft: rgba(250, 204, 21, 0.16);
     --brand-faint: rgba(250, 204, 21, 0.08);
   }
@@ -93,7 +93,7 @@
   --shadow: #0a0a09;
   --stroke: #323230;
   --on-ink: #161614;
-  --focus: #60a5fa;
+  --focus: color-mix(in srgb, var(--ink) 45%, transparent);
   --brand-soft: rgba(250, 204, 21, 0.16);
   --brand-faint: rgba(250, 204, 21, 0.08);
 }
@@ -193,17 +193,18 @@ body {
 .auth-stage { background: #0d0d0c; color: #fff; }
 .auth-stage-muted { color: rgba(255, 255, 255, 0.5); }
 
-/* One focus outline for everything, shown for keyboard focus only. It is
-   unlayered, so it wins over Tailwind's outline-none in the utilities layer:
-   no control can hide where the keyboard is. Text fields show it too, since
-   browsers treat any focus in a field as visible. */
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+/* Neutral keyboard focus outline inside the base layer, so controls with their
+   own focus styles (outline-none + focus:border-ink / focus-visible:ring) don't
+   get a double box outline. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  /* The PDF canvas and other scroll areas that take focus for the arrow keys
+     draw it inside, so it isn't clipped by their own overflow. */
+  [data-focus-inset]:focus-visible { outline-offset: -2px; }
 }
-/* The PDF canvas and other scroll areas that take focus for the arrow keys
-   draw it inside, so it isn't clipped by their own overflow. */
-[data-focus-inset]:focus-visible { outline-offset: -2px; }
 
 ::selection { background: rgba(253, 216, 53, 0.55); color: var(--ink); }
 
