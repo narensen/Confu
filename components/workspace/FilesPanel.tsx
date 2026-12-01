@@ -26,7 +26,7 @@ export type FilesProps = {
   paperIds?: Set<string>; // study sessions: which files are papers (shown, not switched)
   sessionId?: string;
   initialGroups?: GroupSummary[];
-  onBulkUploadToGroup?: (groupId: string, files: File[]) => void;
+  onBulkUploadToGroup?: (groupId: string, files: File[]) => Promise<void> | void;
 };
 
 // Every file in the session (PDFs, and slides or documents converted to

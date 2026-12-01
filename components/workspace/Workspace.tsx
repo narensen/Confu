@@ -1736,9 +1736,13 @@ export function Workspace({
       initialGroups,
       onBulkUploadToGroup: async (groupId: string, files: File[]) => {
         const added = await addPdfs(files);
+        if (!added.length) return;
+        const groupName = initialGroups.find((g) => g.id === groupId)?.name ?? null;
         for (const doc of added) {
           await addDocumentToGroup(groupId, doc.id);
         }
+        const addedIds = new Set(added.map((d) => d.id));
+        setDocs((list) => list.map((d) => (addedIds.has(d.id) ? { ...d, groupId, groupName } : d)));
       },
     },
     draftGoal: session.draftGoal ?? "",

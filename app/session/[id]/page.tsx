@@ -22,7 +22,7 @@ import {
   type SessionDoc,
   type StudyPlan,
 } from "@/lib/types";
-import { listSessionGroups } from "@/lib/groups";
+import { listGroups } from "@/lib/groups";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const URL_TTL = 60 * 60 * 6;
@@ -63,7 +63,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
   const user = await requireUser();
   const supabase = await createClient();
 
-  const [role, keyInfo, session, docs, plan, memory, messages, saved, sessionGroups] = await Promise.all([
+  const [role, keyInfo, session, docs, plan, memory, messages, saved, allGroups] = await Promise.all([
     getCurrentRole(),
     getKeyInfo(supabase, user.id, id),
     // "*": draft_goal only exists once migration 0024 has run.
@@ -90,7 +90,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       .eq("session_id", id)
       .order("created_at", { ascending: false })
       .limit(100),
-    listSessionGroups(id),
+    listGroups(),
   ]);
   if (!session.data) notFound();
 
@@ -106,8 +106,9 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
     status: string;
     updated_at: string;
   }[];
-  // Docs pulled in via groups (deduplicated against direct docs)
-  const directDocIds = new Set(docRows.map((d) => d.id));
+  // Docs pulled in via attached groups (deduplicated against direct docs and other groups)
+  const sessionGroups = allGroups.filter((g) => g.session_ids.includes(id));
+  const seenDocIds = new Set(docRows.map((d) => d.id));
   type GroupDocRow = { id: string; title: string; storage_path: string | null; source_url: string | null; meta: PaperDocMeta | null; page_count: number; last_page: number; position: number; status: string; updated_at: string; group_id: string | null; group_name: string | null };
   const groupDocRows: GroupDocRow[] = [];
   for (const group of sessionGroups) {
@@ -118,7 +119,8 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       .order("position");
     for (const gd of gDocs ?? []) {
       const d = (gd as unknown as { position: number; documents: Omit<GroupDocRow, "group_id" | "group_name" | "position"> }).documents;
-      if (!d || directDocIds.has(d.id)) continue; // skip duplicates
+      if (!d || seenDocIds.has(d.id)) continue; // skip duplicates
+      seenDocIds.add(d.id);
       groupDocRows.push({ ...d, position: gd.position, group_id: group.id, group_name: group.name });
     }
   }
@@ -201,7 +203,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
         initialKey={keyInfo}
         initialReviews={(reviews.data ?? []) as PaperReview[]}
         initialAttempts={(attempts.data ?? []) as Attempt[]}
-        initialGroups={sessionGroups}
+        initialGroups={allGroups}
       />
     </>
   );
