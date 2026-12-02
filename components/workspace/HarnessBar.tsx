@@ -8,12 +8,10 @@ import { LLM_PROVIDERS, type LlmProviderId } from "@/lib/ai-providers";
 import type { KeyInfo } from "@/lib/groq-keys";
 import {
   bridgeCommand,
-  bridgeDownloadUrl,
   detectComputer,
   harnessById,
   HARNESSES,
-  installCommand,
-  installerScript,
+  LATEST_BRIDGE_VERSION,
   osLabel,
   type DesktopOS,
   type HarnessId,
@@ -26,6 +24,7 @@ import {
   saveConsent,
   saveTutorLink,
   storedTutor,
+  updateBridge,
   type BridgeHealth,
   type BridgeModel,
   type LocalConsent,
@@ -69,6 +68,7 @@ export function HarnessBar({
   const [installLog, setInstallLog] = useState<string>("");
   const [installError, setInstallError] = useState<{ id: HarnessId; message: string } | null>(null);
   const [installedSignIn, setInstalledSignIn] = useState<HarnessId | null>(null);
+  const [updatingBridge, setUpdatingBridge] = useState(false);
   const [computer, setComputer] = useState<{ os: DesktopOS; mobile: boolean }>({ os: "linux", mobile: false });
   const [consent, setConsent] = useState<LocalConsent>("no");
   const [asking, setAsking] = useState(false);
@@ -260,37 +260,10 @@ export function HarnessBar({
     } catch {}
   }
 
-  function downloadProvider(id: HarnessId) {
-    const info = harnessById(id);
-    if (!info) return;
-    const { filename, content, mime } = installerScript(id, computer.os);
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const how =
-      computer.os === "windows"
-        ? `Double-click ${filename} to install ${info.name}.`
-        : computer.os === "mac"
-          ? `Run ${filename} (or bash ~/Downloads/${filename}) to install ${info.name}.`
-          : `Run bash ~/Downloads/${filename} in Terminal to install ${info.name}.`;
-    toast(`Downloaded ${filename}. ${how}`);
-  }
-
   async function installProvider(id: HarnessId) {
-    if (installing) return;
+    if (installing || !health || (health.bridge ?? 0) < 4) return;
     const info = harnessById(id);
     if (!info) return;
-    const canBridgeInstall = Boolean(health && (health.bridge ?? 0) >= 4);
-    if (!canBridgeInstall) {
-      downloadProvider(id);
-      return;
-    }
     setInstalling(id);
     setInstallLog(`Starting ${info.name} installer…`);
     setInstallError(null);
@@ -329,9 +302,38 @@ export function HarnessBar({
     }
   }
 
+  async function runBridgeUpdate() {
+    if (updatingBridge) return;
+    setUpdatingBridge(true);
+    try {
+      const res = await updateBridge();
+      if (!res.ok) {
+        toast(res.error || "Couldn't update the bridge.", "error");
+        return;
+      }
+      toast("Updating bridge…");
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => window.setTimeout(r, 400));
+        const refreshed = await probeBridge().catch(() => null);
+        if (refreshed && (refreshed.bridge ?? 0) >= LATEST_BRIDGE_VERSION) {
+          setHealth(refreshed);
+          setDown(false);
+          toast(`Bridge updated to v${refreshed.bridge}.`);
+          return;
+        }
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't update the bridge.", "error");
+    } finally {
+      setUpdatingBridge(false);
+    }
+  }
+
   const selected = link.id === "groq" ? null : harnessById(link.id);
-  const canBridgeInstall = Boolean(health && (health.bridge ?? 0) >= 4);
-  const bridgeNeedsUpdate = Boolean(health && (health.bridge ?? 0) < 4);
+  const bridgeVersion = health?.bridge ?? 0;
+  const canBridgeInstall = Boolean(health && bridgeVersion >= 4);
+  const bridgeNeedsManualUpdate = Boolean(health && bridgeVersion < 4);
+  const bridgeCanSelfUpdate = Boolean(health && bridgeVersion >= 4 && bridgeVersion < LATEST_BRIDGE_VERSION);
   const cloudName = LLM_PROVIDERS[cloudProvider].name;
   const activeButtonLabel = link.id === "groq" ? (cloudProvider === "groq" ? "Confu" : cloudName) : NAMES[link.id];
   const origin = typeof window === "undefined" ? "" : window.location.origin;
@@ -457,8 +459,8 @@ export function HarnessBar({
           <div className="py-1">
             <div className="flex items-center justify-between px-3 py-1">
               <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Local harnesses</p>
-              {!computer.mobile && (
-                <span className="text-[10px] text-muted">{canBridgeInstall ? "1-click install" : "Direct download"}</span>
+              {!computer.mobile && canBridgeInstall && (
+                <span className="text-[10px] text-muted">1-click install</span>
               )}
             </div>
             {HARNESSES.map((h) => {
@@ -479,7 +481,7 @@ export function HarnessBar({
                     <span className={`shrink-0 font-mono text-[11px] ${isInstalled ? "text-ink" : "text-muted"}`}>{status}</span>
                     <Mark on={on} />
                   </button>
-                  {!computer.mobile && !isInstalled && (
+                  {!computer.mobile && canBridgeInstall && !isInstalled && (
                     <button
                       type="button"
                       disabled={Boolean(installing)}
@@ -487,20 +489,12 @@ export function HarnessBar({
                         e.stopPropagation();
                         void installProvider(h.id);
                       }}
-                      title={
-                        canBridgeInstall
-                          ? `Download and install ${h.name} via the Confu bridge`
-                          : `Download ${h.name} installer for ${osLabel(computer.os)}`
-                      }
-                      aria-label={canBridgeInstall ? `Install ${h.name}` : `Download ${h.name}`}
+                      title={`Install ${h.name} directly via Confu bridge v4`}
+                      aria-label={`Install ${h.name}`}
                       className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper disabled:pointer-events-none disabled:opacity-40"
                     >
-                      {isInstalling ? (
-                        <SpinnerIcon />
-                      ) : (
-                        <DownloadIcon />
-                      )}
-                      <span>{isInstalling ? "Installing" : canBridgeInstall ? "Install" : "Download"}</span>
+                      {isInstalling ? <SpinnerIcon /> : <DownloadIcon />}
+                      <span>{isInstalling ? "Installing" : "Install"}</span>
                     </button>
                   )}
                 </div>
@@ -523,14 +517,6 @@ export function HarnessBar({
                     ✕
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => downloadProvider(installError.id)}
-                  className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-0.5 text-[11px] font-medium text-ink hover:border-ink"
-                >
-                  <DownloadIcon />
-                  Download installer script instead
-                </button>
               </div>
             )}
             {installedSignIn && !installing && (
@@ -575,75 +561,61 @@ export function HarnessBar({
             {!computer.mobile && (selected || consent === "yes") && !link.connected && !health && (
               <>
                 <p>
-                  {selected ? "" : "No tutors found on this computer yet. "}Set up the bridge once on this {osLabel(computer.os)}. It needs{" "}
+                  {selected ? "" : "No tutors found on this computer yet. "}Set up Confu bridge v{LATEST_BRIDGE_VERSION} once on this {osLabel(computer.os)} (needs{" "}
                   <a className="underline underline-offset-2" href="https://nodejs.org" target="_blank" rel="noreferrer">
                     Node.js
                   </a>
-                  . Say yes when it asks to start at login, and Confu finds it by itself from then on.
+                  ). Once it&apos;s running, you can install providers directly from this menu.
                 </p>
                 <Command text={bridgeCommand(computer.os, origin)} copied={copied === "bridge"} onCopy={() => void copy(bridgeCommand(computer.os, origin), "bridge")} />
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={bridgeDownloadUrl(origin)}
-                    download="confu-bridge.mjs"
-                    className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
-                  >
-                    <DownloadIcon />
-                    Download bridge
-                  </a>
-                  {selected && (
-                    <button
-                      type="button"
-                      onClick={() => downloadProvider(selected.id)}
-                      className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
-                    >
-                      <DownloadIcon />
-                      Download {selected.name}
-                    </button>
-                  )}
-                </div>
                 {down && <p>The browser blocked it, or it isn&apos;t running. Allow loopback access if asked.</p>}
               </>
             )}
-            {!computer.mobile && bridgeNeedsUpdate && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-line bg-paper px-2 py-1.5 text-[11px]">
-                <span>Update bridge to v4 for 1-click installs.</span>
-                <a
-                  href={bridgeDownloadUrl(origin)}
-                  download="confu-bridge.mjs"
-                  className="inline-flex shrink-0 items-center gap-1 font-medium text-ink underline underline-offset-2"
-                >
-                  <DownloadIcon />
-                  Download
-                </a>
+            {!computer.mobile && bridgeNeedsManualUpdate && (
+              <div className="space-y-1.5 rounded-lg border border-ink/25 bg-paper p-2 text-[11px] text-ink">
+                <p className="font-medium">
+                  Update bridge to v{LATEST_BRIDGE_VERSION} to install providers directly
+                </p>
+                <p className="text-muted">
+                  Your local bridge is v{bridgeVersion || 1}. Run this once to update and restart it automatically:
+                </p>
+                <Command
+                  text={bridgeCommand(computer.os, origin)}
+                  copied={copied === "bridge-update"}
+                  onCopy={() => void copy(bridgeCommand(computer.os, origin), "bridge-update")}
+                />
               </div>
             )}
-            {!computer.mobile && selected && health && !link.installed && (
+            {!computer.mobile && bridgeCanSelfUpdate && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-ink/25 bg-paper px-2.5 py-2 text-[11px] text-ink">
+                <span>Bridge v{LATEST_BRIDGE_VERSION} is available.</span>
+                <button
+                  type="button"
+                  disabled={updatingBridge}
+                  onClick={() => void runBridgeUpdate()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-ink bg-ink px-2 py-0.5 text-[11px] font-medium text-on-ink transition hover:opacity-85 disabled:opacity-40"
+                >
+                  {updatingBridge ? <SpinnerIcon /> : <DownloadIcon />}
+                  {updatingBridge ? "Updating…" : "Update bridge"}
+                </button>
+              </div>
+            )}
+            {!computer.mobile && selected && health && !link.installed && canBridgeInstall && (
               <>
                 <p>
-                  {selected.name} isn&apos;t installed. Install it directly, or run the command below and then{" "}
-                  <code className="font-mono">{selected.signIn}</code> once to sign in.
+                  {selected.name} isn&apos;t installed yet. Install it directly, then sign in once with{" "}
+                  <code className="font-mono">{selected.signIn}</code>.
                   {selected.id === "openrouter" ? " (Or set OPENROUTER_API_KEY in the bridge environment.)" : ""}
                 </p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {canBridgeInstall && (
-                    <button
-                      type="button"
-                      disabled={Boolean(installing)}
-                      onClick={() => void installProvider(selected.id)}
-                      className="inline-flex items-center gap-1 rounded-md border border-ink bg-ink px-2.5 py-1 text-[11px] font-medium text-on-ink transition hover:opacity-85 disabled:opacity-40"
-                    >
-                      {installing === selected.id ? <SpinnerIcon /> : <DownloadIcon />}
-                      {installing === selected.id ? `Installing ${selected.name}…` : `Install ${selected.name}`}
-                    </button>
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => downloadProvider(selected.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
+                    disabled={Boolean(installing)}
+                    onClick={() => void installProvider(selected.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-ink bg-ink px-2.5 py-1 text-[11px] font-medium text-on-ink transition hover:opacity-85 disabled:opacity-40"
                   >
-                    <DownloadIcon />
-                    Download script
+                    {installing === selected.id ? <SpinnerIcon /> : <DownloadIcon />}
+                    {installing === selected.id ? `Installing ${selected.name}…` : `Install ${selected.name}`}
                   </button>
                   <a
                     href={selected.downloadUrl}
@@ -654,11 +626,6 @@ export function HarnessBar({
                     Official page ↗
                   </a>
                 </div>
-                <Command
-                  text={installCommand(selected.id, computer.os)}
-                  copied={copied === "install"}
-                  onCopy={() => void copy(installCommand(selected.id, computer.os), "install")}
-                />
               </>
             )}
             {selected && link.connected && (

@@ -97,6 +97,15 @@ export async function probeBridge(): Promise<BridgeHealth | null> {
   return (await res.json()) as BridgeHealth;
 }
 
+export async function updateBridge(): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`${BRIDGE_ORIGIN}/update`, { ...loopback, method: "POST" });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")) || `Bridge returned ${res.status}.`;
+    return { ok: false, error: text.trim() };
+  }
+  return { ok: true };
+}
+
 export type InstallResult = {
   ok: boolean;
   installed: boolean;

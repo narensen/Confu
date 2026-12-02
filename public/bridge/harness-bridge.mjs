@@ -76,9 +76,16 @@ const env = {
     path.join(home, ".local", "bin"),
     path.join(home, ".grok", "bin"),
     path.join(home, ".claude", "bin"),
+    path.join(home, ".claude", "local"),
     path.join(home, ".codex", "bin"),
+    path.join(home, ".antigravity", "bin"),
     path.join(home, ".opencode", "bin"),
     path.join(home, ".ori", "bin"),
+    path.join(home, ".bun", "bin"),
+    path.join(home, ".cargo", "bin"),
+    path.join(home, ".npm-global", "bin"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
     path.join(home, "AppData", "Local", "agy", "bin"),
     path.join(home, "AppData", "Roaming", "npm"),
   ]
@@ -873,6 +880,38 @@ const server = createServer(async (req, res) => {
     setTimeout(() => process.exit(0), 50);
     return;
   }
+  if (req.method === "POST" && url.pathname === "/update") {
+    const origin = req.headers.origin;
+    if (!origin || !allowedOrigin(origin)) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Origin not allowed.");
+      return;
+    }
+    try {
+      const fetchUrl = `${origin.replace(/\/$/, "")}/bridge/harness-bridge.mjs`;
+      const resp = await fetch(fetchUrl, { signal: AbortSignal.timeout(15_000) });
+      if (!resp.ok) throw new Error(`Could not fetch updated bridge (${resp.status}).`);
+      const script = await resp.text();
+      if (!script.includes("BRIDGE_VERSION") || !script.includes("createServer")) {
+        throw new Error("Downloaded bridge file did not look valid.");
+      }
+      fs.mkdirSync(HOME_DIR, { recursive: true });
+      const tmp = path.join(HOME_DIR, `bridge-update-${Date.now()}.mjs`);
+      fs.writeFileSync(tmp, script, { mode: 0o755 });
+      fs.renameSync(tmp, TARGET);
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true }));
+      // Spawn the updated bridge to replace this process cleanly.
+      setTimeout(() => {
+        const child = spawn(NODE, [TARGET, "--update"], { detached: true, stdio: "ignore", windowsHide: true, env });
+        child.unref();
+      }, 150);
+    } catch (err) {
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(err instanceof Error ? err.message : "Failed to update bridge.");
+    }
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/install") {
     let body;
     try {
@@ -1116,6 +1155,15 @@ async function ask(question) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.includes("--uninstall")) return uninstall();
+  if (argv.includes("--update")) {
+    if (autostartInstalled()) {
+      await installAutostart();
+    } else {
+      await stopRunning();
+      startDetached();
+    }
+    return;
+  }
   if (argv.includes("--serve")) return serve(false);
   if (argv.includes("--foreground")) return serve(true);
 
