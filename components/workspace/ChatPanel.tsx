@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "@/components/dialogs";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
+import { JSON_HEADERS } from "@/lib/ai-errors";
 import { createClient } from "@/lib/supabase/client";
 import { routeOf, track } from "@/lib/telemetry";
 import { ACTION_LABELS } from "@/lib/tutor/format";
 import { oneCiteNote } from "@/lib/tutor/keep-cited";
 import { answerKey } from "@/lib/tutor/saved";
-import type { ChatMessage, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan } from "@/lib/types";
+import type { ChatMessage, GroupSummary, LearnerMemory, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan } from "@/lib/types";
 import { Markdown } from "./Markdown";
 import { StartHere } from "./StartHere";
 import type { CiteFiles, SendRequest } from "./Workspace";
@@ -19,6 +20,8 @@ type Props = {
   busy: string | null;
   plan: StudyPlan | null;
   docs: SessionDoc[];
+  groups?: GroupSummary[];
+  memory?: LearnerMemory;
   activeTopic: PlanTopic | null;
   topics: PlanTopic[];
   onSend: (req: SendRequest) => void;
@@ -30,6 +33,9 @@ type Props = {
   citeMode: boolean;
   onCiteMode: (on: boolean) => void;
   citeFiles: CiteFiles | null;
+  guided: boolean;
+  onGuided: (on: boolean) => void;
+  replySources?: Record<string, string>;
   activeDocId: string | null;
   reading: string | null; // "D1 · p. 2": the page the tutor reads along with
   paperFocus: { label: string; title: string; done: number; target: number } | null;
@@ -46,6 +52,14 @@ type Quick = { id: string; label: string; hint: string; run: () => void };
 
 const EXPLAIN_PAGE = "Explain this page in plain words: what it says, and why it matters.";
 const SUMMARIZE_PAGE = "Summarize what I'm reading here in a few short points.";
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+
+const noSubscribe = () => () => {};
+let clientNowSnapshot = 0;
+function getClientNow() {
+  if (!clientNowSnapshot) clientNowSnapshot = Date.now();
+  return clientNowSnapshot;
+}
 
 export function ChatPanel({
   sessionId,
@@ -53,6 +67,8 @@ export function ChatPanel({
   busy,
   plan,
   docs,
+  groups = [],
+  memory,
   activeTopic,
   topics,
   onSend,
@@ -65,6 +81,9 @@ export function ChatPanel({
   citeMode,
   onCiteMode,
   citeFiles,
+  guided,
+  onGuided,
+  replySources,
   activeDocId,
   reading,
   paperFocus,
@@ -74,7 +93,12 @@ export function ChatPanel({
 }: Props) {
   const savedIds = useMemo(() => new Map(saved.map((s) => [answerKey(s.answer), s.id])), [saved]);
   const topicDoc = docs.find((d) => d.id === activeTopic?.document_id);
+  const activeDoc = docs.find((d) => d.id === activeDocId) ?? null;
+  const attachedGroups = useMemo(() => groups.filter((g) => g.session_ids.includes(sessionId)), [groups, sessionId]);
   const [draft, setDraft] = useState("");
+  const [scratchOpen, setScratchOpen] = useState(false);
+  const [scratch, setScratch] = useState("");
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -93,6 +117,21 @@ export function ChatPanel({
   }, [draft]);
   // Messages loaded with the page appear instantly; only new ones animate in.
   const [initialCount] = useState(messages.length);
+  const nowMs = useSyncExternalStore(noSubscribe, getClientNow, () => 0);
+
+  // "Welcome back" 2-min warm-up card when returning after >12h with prior history.
+  const lastInitialTime = messages[initialCount - 1]?.created_at;
+  const showWelcomeBack = Boolean(
+    !welcomeDismissed &&
+      initialCount > 0 &&
+      nowMs > 0 &&
+      lastInitialTime &&
+      nowMs - new Date(lastInitialTime).getTime() >= TWELVE_HOURS_MS,
+  );
+  const shakyItems = useMemo(
+    () => [...(memory?.misconceptions ?? []), ...(memory?.struggling ?? [])].slice(0, 2),
+    [memory],
+  );
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -115,6 +154,44 @@ export function ChatPanel({
     if (!text || busy) return;
     onSend({ action: "chat", message: text });
     setDraft("");
+    stick.current = true;
+  }
+
+  function submitScratch() {
+    const work = scratch.trim();
+    if (!work || busy) return;
+    onSend({
+      action: "chat",
+      message: `Check my work step by step. Tell me what is right and pinpoint the exact first step where anything goes wrong (don't rewrite the whole solution unless needed):\n\n\`\`\`\n${work}\n\`\`\``,
+    });
+    setScratch("");
+    setScratchOpen(false);
+    stick.current = true;
+  }
+
+  function runWarmup() {
+    setWelcomeDismissed(true);
+    const focusBits = [
+      reading ? `I left off around ${reading}.` : "",
+      shakyItems.length ? `Previously shaky topics: ${shakyItems.join("; ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    onSend({
+      action: "quiz",
+      message: `Give me a quick 2-minute warm-up: 2 short active-recall questions to refresh where I left off before I continue. ${focusBits}`.trim(),
+    });
+  }
+
+  function synthesizeGroup(group: GroupSummary) {
+    const groupDocIds = group.document_ids.filter((id) => docs.some((d) => d.id === id));
+    if (!groupDocIds.length || busy) return;
+    citeFiles?.onPickIds(groupDocIds);
+    onSend({
+      action: "chat",
+      documentIds: groupDocIds,
+      message: `Synthesize the core ideas across the "${group.name}" chapter group: how the chapters connect, key themes or formulas that recur, and any subtle contrasts worth remembering.`,
+    });
     stick.current = true;
   }
 
@@ -214,6 +291,51 @@ export function ChatPanel({
         </div>
       )}
 
+      {/* Welcome-back 2-minute warm-up card when returning after >12h */}
+      {showWelcomeBack && (
+        <div className="animate-enter shrink-0 border-b border-line bg-brand-faint px-4 py-3 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-[10px] font-medium tracking-widest text-muted uppercase">Welcome back</p>
+              <p className="mt-0.5 leading-relaxed text-ink">
+                {reading ? `Last spot: ${reading}` : "Ready to pick up where you left off"}
+                {shakyItems.length > 0 ? ` · Revisit: ${shakyItems.join(", ")}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWelcomeDismissed(true)}
+              aria-label="Dismiss welcome back card"
+              className="rounded px-1.5 py-0.5 text-muted hover:bg-paper hover:text-ink"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={runWarmup}
+              className="rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-on-ink transition hover:-translate-y-px disabled:opacity-40"
+            >
+              2-min warm-up
+            </button>
+            {activeDoc && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWelcomeDismissed(true);
+                  onJump(activeDoc.lastPage || 1, activeDoc.id);
+                }}
+                className="rounded-md border border-ink/30 bg-panel px-2.5 py-1 text-xs font-medium text-ink transition hover:border-ink"
+              >
+                Jump to {docs.length > 1 ? `${activeDoc.label} ` : ""}p. {activeDoc.lastPage || 1}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           ref={scrollRef}
@@ -253,7 +375,12 @@ export function ChatPanel({
                       <AnswerBody
                         sessionId={sessionId}
                         content={m.content}
+                        sourceBadge={replySources?.[m.id]}
                         onCite={onCite}
+                        onAskFollowUp={(term) => {
+                          setDraft(`Can you explain "${term}" in more detail?`);
+                          inputRef.current?.focus();
+                        }}
                         done={!(busy && m === last)}
                         latest={m === last}
                         savedId={savedIds.get(answerKey(m.content)) ?? null}
@@ -286,6 +413,42 @@ export function ChatPanel({
       </div>
 
       <div className="mx-auto w-full max-w-[calc(48rem+1rem)] shrink-0 px-3 pt-2 pb-2.5 @5xl:max-w-[calc(96rem+5rem)] @5xl:px-10">
+        {/* Step-by-step Scratchpad ("Check my work") */}
+        <div className="disclosure" data-open={scratchOpen ? "true" : "false"} aria-hidden={!scratchOpen}>
+          <div inert={!scratchOpen}>
+            <div className="mb-2 rounded-xl border border-ink/30 bg-paper p-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className={eyebrowClass}>Scratchpad · check my work</span>
+                <button
+                  type="button"
+                  onClick={() => setScratchOpen(false)}
+                  className="text-xs text-muted hover:text-ink"
+                >
+                  Hide
+                </button>
+              </div>
+              <textarea
+                value={scratch}
+                onChange={(e) => setScratch(e.target.value)}
+                rows={4}
+                placeholder="Write your derivation, proof steps, explanation, or code snippet…"
+                className="w-full resize-y rounded-lg border border-line bg-panel px-2.5 py-2 font-mono text-xs leading-relaxed outline-none placeholder:font-sans placeholder:text-muted/70 focus:border-ink"
+              />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted">The tutor pinpoints the first step that goes wrong.</span>
+                <button
+                  type="button"
+                  disabled={!scratch.trim() || Boolean(busy)}
+                  onClick={submitScratch}
+                  className="rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-on-ink transition hover:-translate-y-px disabled:opacity-40"
+                >
+                  Check my step
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* One-tap requests, once there's a conversation (an empty chat shows them as cards). */}
         {messages.length > 0 && quicks.length > 0 && (
           <div className="mb-2 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none]" role="group" aria-label="Quick requests">
@@ -324,7 +487,13 @@ export function ChatPanel({
             }}
             rows={1}
             aria-label="Message the tutor"
-            placeholder={citeFiles ? "Ask about the files you've turned on…" : "Ask anything, about your files or beyond them…"}
+            placeholder={
+              guided
+                ? "Guided mode: ask a problem and get step-by-step hints…"
+                : citeFiles
+                  ? "Ask about the files you've turned on…"
+                  : "Ask anything, about your files or beyond them…"
+            }
             className="max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent py-2 text-sm leading-5 outline-none placeholder:text-muted"
           />
           {onStop ? (
@@ -341,14 +510,48 @@ export function ChatPanel({
             </button>
           )}
         </form>
-        <div className="mt-1.5 flex min-w-0 items-center gap-3 px-3">
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2">
           {reading && (
             <span title="The tutor answers with the page you're on in mind" className="min-w-0 truncate font-mono text-xs text-muted">
               Reading {reading}
             </span>
           )}
-          <div className="ml-auto shrink-0">
-            <SourcesPicker docs={docs} activeDocId={activeDocId} citeFiles={citeFiles} citeMode={citeMode} onCiteMode={onCiteMode} />
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={guided}
+              onClick={() => onGuided(!guided)}
+              title={
+                guided
+                  ? "Guided mode ON: gives hints and checks your steps without spoiling the full solution"
+                  : "Turn on Guided mode: get step-by-step hints instead of full spoilers"
+              }
+              className={`rounded-md border px-1.5 py-0.5 text-xs font-medium transition ${
+                guided ? "border-ink bg-brand-soft text-ink" : "border-transparent text-muted hover:bg-paper hover:text-ink"
+              }`}
+            >
+              Guided
+            </button>
+            <button
+              type="button"
+              aria-expanded={scratchOpen}
+              onClick={() => setScratchOpen((v) => !v)}
+              title="Open scratchpad to write a derivation or code and have the tutor check your step"
+              className={`rounded-md border px-1.5 py-0.5 text-xs font-medium transition ${
+                scratchOpen ? "border-ink bg-paper text-ink" : "border-transparent text-muted hover:bg-paper hover:text-ink"
+              }`}
+            >
+              Scratchpad
+            </button>
+            <SourcesPicker
+              docs={docs}
+              groups={attachedGroups}
+              activeDocId={activeDocId}
+              citeFiles={citeFiles}
+              citeMode={citeMode}
+              onCiteMode={onCiteMode}
+              onSynthesizeGroup={synthesizeGroup}
+            />
           </div>
         </div>
       </div>
@@ -356,30 +559,50 @@ export function ChatPanel({
   );
 }
 
-// Where answers may come from, in one place: which files (with several),
+// Where answers may come from, in one place: which files / chapter groups,
 // and whether every answer has to cite a page.
 function SourcesPicker({
   docs,
+  groups,
   activeDocId,
   citeFiles,
   citeMode,
   onCiteMode,
+  onSynthesizeGroup,
 }: {
   docs: SessionDoc[];
+  groups: GroupSummary[];
   activeDocId: string | null;
   citeFiles: CiteFiles | null;
   citeMode: boolean;
   onCiteMode: (on: boolean) => void;
+  onSynthesizeGroup: (group: GroupSummary) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const ids = citeFiles?.ids ?? [];
   const on = new Set(ids);
   const one = ids.length === 1 ? docs.find((d) => d.id === ids[0]) : null;
-  const files = !citeFiles ? null : ids.length === docs.length ? "All files" : one ? one.label : `${ids.length} files`;
+  const matchedGroup =
+    citeFiles && groups.length
+      ? groups.find((g) => {
+          const valid = g.document_ids.filter((id) => docs.some((d) => d.id === id));
+          return valid.length > 0 && valid.length === ids.length && valid.every((id) => on.has(id));
+        })
+      : null;
+  const files = !citeFiles
+    ? null
+    : matchedGroup
+      ? matchedGroup.name
+      : ids.length === docs.length
+        ? "All files"
+        : one
+          ? one.label
+          : `${ids.length} files`;
   const summary = [files, citeMode ? "must cite" : null].filter(Boolean).join(" · ") || "Settings";
   const showAll = citeFiles ? ids.length < docs.length : false;
   const showOpenOnly = Boolean(citeFiles?.custom && activeDocId);
+  const nonEmptyGroups = groups.filter((g) => g.document_ids.some((id) => docs.some((d) => d.id === id)));
 
   useEffect(() => {
     if (!open) return;
@@ -407,7 +630,7 @@ function SourcesPicker({
         className="inline-flex max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-xs text-muted transition duration-200 ease-fluid hover:bg-paper hover:text-ink"
       >
         <span className="font-mono text-xs font-medium uppercase tracking-[0.12em]">Sources</span>
-        <span className="truncate font-medium text-ink">{summary}</span>
+        <span className="max-w-28 truncate font-medium text-ink">{summary}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden className={`shrink-0 transition-transform duration-200 ease-fluid ${open ? "rotate-180" : ""}`}>
           <path d="M6 9l6 6 6-6" />
         </svg>
@@ -416,8 +639,46 @@ function SourcesPicker({
         <div
           role="dialog"
           aria-label="Sources"
-          className="animate-pop absolute right-0 bottom-full z-30 mb-1.5 w-72 max-w-[min(18rem,calc(100vw-2.5rem))] origin-bottom-right overflow-hidden rounded-xl border border-ink bg-panel shadow-hard"
+          className="animate-pop absolute right-0 bottom-full z-30 mb-1.5 w-76 max-w-[min(19rem,calc(100vw-2.5rem))] origin-bottom-right overflow-hidden rounded-xl border border-ink bg-panel shadow-hard"
         >
+          {citeFiles && nonEmptyGroups.length > 0 && (
+            <div className="border-b border-line px-3 py-2">
+              <p className={`${eyebrowClass} mb-1.5`}>Cite a group</p>
+              <div className="space-y-1">
+                {nonEmptyGroups.map((g) => {
+                  const groupDocIds = g.document_ids.filter((id) => docs.some((d) => d.id === id));
+                  const active = groupDocIds.length === ids.length && groupDocIds.every((id) => on.has(id));
+                  return (
+                    <div key={g.id} className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => citeFiles.onPickIds(groupDocIds)}
+                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-xs transition ${
+                          active ? "border-ink bg-ink text-on-ink" : "border-line bg-paper text-ink hover:border-ink"
+                        }`}
+                      >
+                        <span className="truncate font-medium">{g.name}</span>
+                        <span className={`shrink-0 font-mono text-[10px] ${active ? "text-on-ink/70" : "text-muted"}`}>
+                          {groupDocIds.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          onSynthesizeGroup(g);
+                        }}
+                        title={`Synthesize and compare chapters in ${g.name}`}
+                        className="shrink-0 rounded-lg border border-line px-2 py-1 text-[11px] text-muted transition hover:border-ink hover:text-ink"
+                      >
+                        Synthesize
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {citeFiles && (
             <>
               <div className="flex items-center gap-3 border-b border-line px-3 py-2">
@@ -433,7 +694,7 @@ function SourcesPicker({
                   </button>
                 )}
               </div>
-              <div role="listbox" aria-multiselectable="true" aria-label="Files the tutor may cite" className="max-h-56 overflow-y-auto p-1">
+              <div role="listbox" aria-multiselectable="true" aria-label="Files the tutor may cite" className="max-h-52 overflow-y-auto p-1">
                 {docs.map((d) => {
                   const selected = on.has(d.id);
                   const isOpen = d.id === activeDocId;
@@ -519,7 +780,9 @@ function Tip({ children }: { children: ReactNode }) {
 function AnswerBody({
   sessionId,
   content,
+  sourceBadge,
   onCite,
+  onAskFollowUp,
   done,
   latest,
   savedId,
@@ -528,7 +791,9 @@ function AnswerBody({
 }: {
   sessionId: string;
   content: string;
+  sourceBadge?: string;
   onCite: (page: number, docLabel?: string) => void;
+  onAskFollowUp: (term: string) => void;
   done: boolean;
   latest: boolean; // the newest answer keeps its actions in view; older ones show them on hover
   savedId: string | null;
@@ -543,6 +808,41 @@ function AnswerBody({
   const [correction, setCorrection] = useState("");
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
+
+  // Inline term lookup popover when selecting a short phrase inside this reply.
+  const [pickedTerm, setPickedTerm] = useState<{ term: string; context: string } | null>(null);
+  const [defState, setDefState] = useState<{ term: string; loading: boolean; text?: string; grounded?: boolean; error?: string } | null>(null);
+
+  function checkSelection() {
+    if (!done || !body.current) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return setPickedTerm(null);
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 2 || text.length > 64) return setPickedTerm(null);
+    if (!sel.anchorNode || !body.current.contains(sel.anchorNode)) return setPickedTerm(null);
+    const context = (sel.anchorNode.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    setPickedTerm({ term: text, context });
+  }
+
+  async function lookupTerm(term: string, context: string) {
+    setPickedTerm(null);
+    setDefState({ term, loading: true });
+    try {
+      const res = await fetch("/api/define", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ sessionId, term, context }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { definition?: string; grounded?: boolean; error?: string };
+      if (!res.ok || !json.definition) {
+        setDefState({ term, loading: false, error: json.error || "Couldn't define that right now." });
+        return;
+      }
+      setDefState({ term, loading: false, text: json.definition, grounded: json.grounded });
+    } catch {
+      setDefState({ term, loading: false, error: "Couldn't reach Confu." });
+    }
+  }
 
   async function copy() {
     const text = body.current?.innerText.replace(/\n{3,}/g, "\n\n").trim();
@@ -590,14 +890,82 @@ function AnswerBody({
 
   return (
     <div>
-      <div ref={body}>
+      <div ref={body} onMouseUp={checkSelection}>
         <Markdown content={oneCiteNote(content)} onPage={onCite} live={!done} />
       </div>
+
+      {/* Inline quick-define trigger for selected terms */}
+      {pickedTerm && (
+        <div className="animate-pop mt-1.5 flex items-center gap-2">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void lookupTerm(pickedTerm.term, pickedTerm.context)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-ink bg-panel px-2.5 py-1 text-xs font-medium text-ink shadow-hard-sm transition hover:bg-paper"
+          >
+            <span>Quick define “{pickedTerm.term.slice(0, 28)}{pickedTerm.term.length > 28 ? "…" : ""}”</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPickedTerm(null)}
+            className="text-xs text-muted hover:text-ink"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Inline term popover card */}
+      {defState && (
+        <div className="animate-pop mt-2 rounded-xl border border-ink bg-paper p-3 text-xs shadow-hard-sm">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-ink">{defState.term}</span>
+              {defState.grounded && (
+                <span className="rounded border border-ink/25 bg-panel px-1.5 py-px font-mono text-[10px] text-muted">
+                  From your PDFs
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setDefState(null)}
+              aria-label="Close definition"
+              className="rounded px-1 text-muted hover:text-ink"
+            >
+              ✕
+            </button>
+          </div>
+          {defState.loading ? (
+            <p className="mt-1.5 text-muted">Looking up…</p>
+          ) : defState.error ? (
+            <p className="mt-1.5 text-danger">{defState.error}</p>
+          ) : (
+            <>
+              <div className="mt-1.5 leading-relaxed text-ink/90">
+                <Markdown content={defState.text ?? ""} onPage={onCite} className="prose-tutor prose-compact" />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const t = defState.term;
+                  setDefState(null);
+                  onAskFollowUp(t);
+                }}
+                className="mt-2 text-xs font-medium text-muted underline underline-offset-2 hover:text-ink"
+              >
+                Ask more in chat →
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {done && (
         <div className="mt-1.5">
           <div
-            className={`flex items-center gap-0.5 transition-opacity duration-150 ${
-              latest || savedId || rating || open ? "" : "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/answer:opacity-100 [@media(hover:hover)]:focus-within:opacity-100"
+            className={`flex flex-wrap items-center gap-0.5 transition-opacity duration-150 ${
+              latest || savedId || rating || open || sourceBadge ? "" : "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/answer:opacity-100 [@media(hover:hover)]:focus-within:opacity-100"
             }`}
           >
             <IconButton label={copied ? "Copied" : "Copy"} onClick={() => void copy()}>
@@ -622,6 +990,11 @@ function AnswerBody({
                 <BookmarkIcon filled={Boolean(savedId)} />
                 {savedId ? "Saved" : "Save"}
               </button>
+            )}
+            {sourceBadge && (
+              <span className="ml-auto rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                {sourceBadge}
+              </span>
             )}
           </div>
           {open && !sent && (

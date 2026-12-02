@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { PrintButton } from "@/components/workspace/PrintButton";
+import { StudySheetClient } from "@/components/workspace/StudySheetClient";
 import { requireUser } from "@/lib/dal";
 import { sheetOf } from "@/lib/sheet";
 import { createClient } from "@/lib/supabase/server";
@@ -9,8 +8,8 @@ import type { PlanTopic } from "@/lib/types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// One page for a topic, from the plan and the pages already read. Nothing is generated.
-// The session read uses cookies, so it stays inside Suspense and the shell can prerender.
+// One page for a topic, from the plan, pages already read, highlights, and saved answers.
+// Interactive Cloze / Blur mode lets the sheet double as an active self-test drill.
 export default function SheetPage({ params, searchParams }: PageProps<"/session/[id]/sheet">) {
   return (
     <Suspense fallback={<div className="skeleton m-8 h-80 rounded-xl" />}>
@@ -35,55 +34,62 @@ async function Sheet({ params, searchParams }: { params: PageProps<"/session/[id
   const { data: plan } = await supabase.from("study_plans").select("id, session_id").eq("id", topic.plan_id).maybeSingle();
   if (!plan || plan.session_id !== id) notFound();
 
-  let pages: { page_number: number; content: string }[] = [];
-  if (topic.document_id && topic.page_start && topic.page_end) {
-    const from = topic.page_start;
-    const to = Math.min(topic.page_end, topic.page_start + 3);
-    const { data } = await supabase.from("document_pages").select("page_number, content").eq("document_id", topic.document_id).gte("page_number", from).lte("page_number", to);
-    pages = (data ?? []) as { page_number: number; content: string }[];
-  }
+  const from = topic.page_start;
+  const to = topic.page_start && topic.page_end ? Math.min(topic.page_end, topic.page_start + 3) : null;
+
+  const [pagesRes, hlRes, savedRes] = await Promise.all([
+    topic.document_id && from && to
+      ? supabase.from("document_pages").select("page_number, content").eq("document_id", topic.document_id).gte("page_number", from).lte("page_number", to)
+      : Promise.resolve({ data: [] }),
+    topic.document_id && from && topic.page_end
+      ? supabase
+          .from("highlights")
+          .select("id, page_number, selected_text, color, note")
+          .eq("document_id", topic.document_id)
+          .eq("kind", "text")
+          .gte("page_number", from)
+          .lte("page_number", topic.page_end)
+          .order("page_number")
+          .limit(8)
+      : Promise.resolve({ data: [] }),
+    supabase
+      .from("saved_answers")
+      .select("id, question, answer, page_number, document_id")
+      .eq("session_id", id)
+      .order("created_at", { ascending: false })
+      .limit(12),
+  ]);
+
+  const pages = (pagesRes.data ?? []) as { page_number: number; content: string }[];
+  const highlights = ((hlRes.data ?? []) as { id: string; page_number: number; selected_text: string | null; color: string; note: string | null }[])
+    .filter((h) => h.selected_text?.trim())
+    .map((h) => ({ id: h.id, page: h.page_number, text: h.selected_text!.trim(), color: h.color, note: h.note }));
+  const savedAnswers = ((savedRes.data ?? []) as { id: string; question: string | null; answer: string; page_number: number | null; document_id: string | null }[])
+    .filter(
+      (a) =>
+        !topic.document_id ||
+        !from ||
+        !topic.page_end ||
+        (a.document_id === topic.document_id && a.page_number !== null && a.page_number >= from && a.page_number <= topic.page_end),
+    )
+    .slice(0, 4)
+    .map((a) => ({ id: a.id, question: a.question, answer: a.answer }));
+
   const sheet = sheetOf(topic, pages);
   const pagesLabel =
     topic.page_start == null ? "" : topic.page_start === topic.page_end ? `p. ${topic.page_start}` : `pp. ${topic.page_start}–${topic.page_end}`;
 
   return (
-    <div className="min-h-dvh bg-paper text-ink print:bg-on-ink print:text-black">
-      <div className="mx-auto flex max-w-[190mm] items-center justify-between gap-3 px-6 pt-6 print:hidden">
-        <Link href={`/session/${id}`} className="text-sm text-muted underline-offset-2 hover:text-ink hover:underline">
-          ← Back to the session
-        </Link>
-        <PrintButton />
-      </div>
-      <article className="mx-auto box-border h-[297mm] max-w-[190mm] overflow-hidden px-[14mm] py-[12mm]">
-        <p className="font-mono text-xs tracking-wider text-neutral-500 uppercase">{session.title}</p>
-        <h1 className="mt-1 font-serif text-[26px] leading-tight">{topic.title}</h1>
-        {pagesLabel && <p className="mt-1 font-mono text-xs text-neutral-500">{pagesLabel}</p>}
-        {sheet.objectives.length > 0 && (
-          <section className="mt-4">
-            <h2 className="font-mono text-xs tracking-wider text-neutral-500 uppercase">You should be able to</h2>
-            <ul className="mt-1.5 space-y-1 text-[13px] leading-snug">
-              {sheet.objectives.map((o) => (
-                <li key={o}>· {o}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {sheet.concepts.length > 0 && <p className="mt-3 text-[12px] leading-snug text-neutral-700">{sheet.concepts.join(" · ")}</p>}
-        {sheet.excerpts.length > 0 && (
-          <section className="mt-4 space-y-2">
-            <h2 className="font-mono text-xs tracking-wider text-neutral-500 uppercase">From the page</h2>
-            {sheet.excerpts.map((e) => (
-              <p key={e.page} className="text-xs leading-snug">
-                <span className="font-mono text-xs text-neutral-500">p. {e.page} </span>
-                {e.text}
-              </p>
-            ))}
-          </section>
-        )}
-        {sheet.objectives.length === 0 && sheet.excerpts.length === 0 && (
-          <p className="mt-6 text-sm text-neutral-600">This topic doesn&apos;t have objectives or page text yet.</p>
-        )}
-      </article>
-    </div>
+    <StudySheetClient
+      sessionId={id}
+      sessionTitle={session.title}
+      topicTitle={topic.title}
+      pagesLabel={pagesLabel}
+      objectives={sheet.objectives}
+      concepts={sheet.concepts}
+      excerpts={sheet.excerpts}
+      highlights={highlights}
+      savedAnswers={savedAnswers}
+    />
   );
 }

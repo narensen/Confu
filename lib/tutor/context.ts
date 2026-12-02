@@ -21,8 +21,9 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     session = await supabase.from("study_sessions").select("id, title, kind, research_goal, exam_date").eq("id", sessionId).maybeSingle();
   }
 
-  const [docs, plan, memory] = await Promise.all([
+  const [docs, sessionGroupRows, plan, memory] = await Promise.all([
     supabase.from("documents").select("id, title, page_count").eq("session_id", sessionId).order("position").order("created_at"),
+    supabase.from("session_groups").select("group_id, position").eq("session_id", sessionId).order("position"),
     supabase.from("study_plans").select("*").eq("session_id", sessionId).maybeSingle(),
     supabase.from("learner_memory").select("*").eq("session_id", sessionId).maybeSingle(),
   ]);
@@ -33,7 +34,32 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     topics = (data ?? []) as PlanTopic[];
   }
 
-  const materials: Material[] = ((docs.data ?? []) as { id: string; title: string; page_count: number }[]).map((d, i) => ({
+  const directDocs = (docs.data ?? []) as { id: string; title: string; page_count: number }[];
+  const seenDocIds = new Set(directDocs.map((d) => d.id));
+  const combinedDocs: { id: string; title: string; page_count: number }[] = [...directDocs];
+
+  const attachedGroupIds = ((sessionGroupRows.data ?? []) as { group_id: string }[]).map((r) => r.group_id);
+  if (attachedGroupIds.length) {
+    const groupOrder = new Map(attachedGroupIds.map((gid, idx) => [gid, idx]));
+    const { data: gDocs } = await supabase
+      .from("document_group_docs")
+      .select("group_id, position, documents(id, title, page_count)")
+      .in("group_id", attachedGroupIds)
+      .order("position")
+      .order("added_at");
+    type JoinedDoc = { group_id: string; position: number; documents: { id: string; title: string; page_count: number } | null };
+    const sorted = ((gDocs ?? []) as unknown as JoinedDoc[]).slice().sort(
+      (a, b) => (groupOrder.get(a.group_id) ?? 0) - (groupOrder.get(b.group_id) ?? 0) || a.position - b.position,
+    );
+    for (const row of sorted) {
+      const d = row.documents;
+      if (!d || seenDocIds.has(d.id)) continue;
+      seenDocIds.add(d.id);
+      combinedDocs.push(d);
+    }
+  }
+
+  const materials: Material[] = combinedDocs.map((d, i) => ({
     id: d.id,
     label: docLabel(i),
     title: d.title,

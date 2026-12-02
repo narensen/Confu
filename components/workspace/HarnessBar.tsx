@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { updateApiKeyModel } from "@/app/(app)/settings/actions";
+import { toast } from "@/components/dialogs";
+import { LLM_PROVIDERS, type LlmProviderId } from "@/lib/ai-providers";
+import type { KeyInfo } from "@/lib/groq-keys";
 import { bridgeCommand, detectComputer, harnessById, HARNESSES, installCommand, osLabel, type DesktopOS, type HarnessId } from "@/lib/harnesses";
 import {
   loadConsent,
@@ -21,15 +26,29 @@ const NAMES: Record<TutorLink["id"], string> = {
   codex: "ChatGPT",
   antigravity: "Gemini",
   grok: "Grok",
+  opencode: "OpenCode",
+  openrouter: "OpenRouter",
 };
 
 // One Tutors button. When a session opens, Confu asks once whether it may
 // look for tutors on this computer. With a yes it finds the local bridge on
 // its own, keeps the tutor picked last time if it's installed, and otherwise
 // connects the first one found. No connection code.
-export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }) {
+export function HarnessBar({
+  onChange,
+  cloudProvider = "groq",
+  cloudModel = null,
+  onCloudKeyUpdated,
+}: {
+  onChange: (link: TutorLink) => void;
+  cloudProvider?: LlmProviderId;
+  cloudModel?: string | null;
+  onCloudKeyUpdated?: (info: KeyInfo) => void;
+}) {
   const [link, setLink] = useState<TutorLink>({ id: "groq", effort: "low", model: null, modelName: null, connected: false, installed: true });
   const [open, setOpen] = useState(false);
+  const [savingCloudModel, startCloudModel] = useTransition();
+  const [customCloudModel, setCustomCloudModel] = useState("");
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [down, setDown] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -202,6 +221,21 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
     setOpen(false);
   }
 
+  function pickCloudModel(modelId: string | null) {
+    if (cloudProvider === "groq") return;
+    startCloudModel(async () => {
+      const res = await updateApiKeyModel(null, modelId);
+      if (res.ok) {
+        onCloudKeyUpdated?.(res.info);
+        setCustomCloudModel("");
+        toast(`Switched ${LLM_PROVIDERS[cloudProvider].name} model.`);
+        setOpen(false);
+      } else {
+        toast(res.error, "error");
+      }
+    });
+  }
+
   async function copy(text: string, key: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -211,6 +245,8 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   }
 
   const selected = link.id === "groq" ? null : harnessById(link.id);
+  const cloudName = LLM_PROVIDERS[cloudProvider].name;
+  const activeButtonLabel = link.id === "groq" ? (cloudProvider === "groq" ? "Confu" : cloudName) : NAMES[link.id];
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const statusOf = (id: HarnessId) => {
     if (checking && !health) return "Checking";
@@ -225,7 +261,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Tutor: ${NAMES[link.id]}. Choose who teaches`}
+        aria-label={`Tutor: ${activeButtonLabel}. Choose who teaches`}
         title="Choose who teaches"
         onClick={() => {
           const next = !open;
@@ -235,7 +271,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         }}
         className="flex h-7 max-w-44 items-center gap-1 rounded-md px-1.5 text-sm text-muted transition hover:bg-paper hover:text-ink aria-expanded:bg-paper aria-expanded:text-ink"
       >
-        <span className="truncate">{NAMES[link.id]}</span>
+        <span className="truncate">{activeButtonLabel}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden className={`shrink-0 ${open ? "rotate-180" : ""}`}>
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -249,8 +285,8 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         >
           <p className="text-sm font-medium text-ink">Teach with AI on this computer?</p>
           <p className="mt-1">
-            Confu can teach with Claude, ChatGPT, Gemini or Grok if one is signed in here. It looks for them now and each time a session opens. Your browser
-            may ask to allow access to this device.
+            Confu can teach with Claude, ChatGPT, Gemini, Grok, OpenCode, or OpenRouter if signed in here — each with native internet access. Your browser
+            may ask to allow loopback access.
           </p>
           <div className="mt-2.5 flex gap-2">
             <button type="button" onClick={allow} className="rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-panel">
@@ -265,21 +301,86 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
 
       {open && (
         <div role="menu" aria-label="Tutors" className="animate-pop absolute top-full left-0 z-50 mt-2 max-h-[70vh] w-72 origin-top-left overflow-y-auto rounded-2xl border border-ink bg-panel shadow-hard">
-          <button type="button" role="menuitem" onClick={() => choose("groq")} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-paper">
-            <span className="min-w-0 flex-1">Confu</span>
-            <Mark on={link.id === "groq"} />
-          </button>
-          {HARNESSES.map((h) => {
-            const status = statusOf(h.id);
-            const on = link.id === h.id;
-            return (
-              <button key={h.id} type="button" role="menuitem" onClick={() => choose(h.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-paper">
-                <span className="min-w-0 flex-1">{h.name}</span>
-                <span className={`shrink-0 font-mono text-xs ${status === "Ready" ? "text-ink" : "text-muted"}`}>{status}</span>
-                <Mark on={on} />
-              </button>
-            );
-          })}
+          <div className="border-b border-line px-1.5 py-1.5">
+            <div className="flex items-center justify-between px-1.5 py-1">
+              <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Cloud LLM</p>
+              <Link
+                href="/settings#api-key"
+                onClick={() => setOpen(false)}
+                className="text-[11px] text-muted underline underline-offset-2 hover:text-ink"
+              >
+                Switch LLM
+              </Link>
+            </div>
+            <button type="button" role="menuitem" onClick={() => choose("groq")} className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-paper">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{cloudProvider === "groq" ? "Confu (Groq)" : `Confu (${cloudName})`}</span>
+                {cloudProvider !== "groq" && (
+                  <span className="block truncate font-mono text-[11px] text-muted">
+                    {cloudModel ?? LLM_PROVIDERS[cloudProvider].defaultModels.chat}
+                  </span>
+                )}
+              </span>
+              <Mark on={link.id === "groq"} />
+            </button>
+            {link.id === "groq" && cloudProvider !== "groq" && LLM_PROVIDERS[cloudProvider].suggestedModels.length > 0 && (
+              <div className="mt-1 space-y-1 border-t border-line/70 px-1 pt-1.5">
+                {LLM_PROVIDERS[cloudProvider].suggestedModels.map((m) => {
+                  const active = (cloudModel ?? LLM_PROVIDERS[cloudProvider].defaultModels.chat) === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={savingCloudModel}
+                      onClick={() => pickCloudModel(m.id)}
+                      className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-paper disabled:opacity-50 ${active ? "text-ink" : "text-muted"}`}
+                    >
+                      <Mark on={active} />
+                      <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                    </button>
+                  );
+                })}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (customCloudModel.trim()) pickCloudModel(customCloudModel.trim());
+                  }}
+                  className="flex gap-1 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={customCloudModel}
+                    onChange={(e) => setCustomCloudModel(e.target.value)}
+                    placeholder="Custom model ID…"
+                    className="min-w-0 flex-1 rounded border border-line bg-paper px-2 py-1 font-mono text-[11px] outline-none focus:border-ink"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingCloudModel || !customCloudModel.trim()}
+                    className="rounded border border-ink/25 px-2 py-1 text-[11px] font-medium hover:border-ink disabled:opacity-40"
+                  >
+                    Set
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+
+          <div className="py-1">
+            <p className="px-3 py-1 font-mono text-[11px] tracking-widest text-muted uppercase">Local harnesses</p>
+            {HARNESSES.map((h) => {
+              const status = statusOf(h.id);
+              const on = link.id === h.id;
+              return (
+                <button key={h.id} type="button" role="menuitem" onClick={() => choose(h.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-paper">
+                  <span className="min-w-0 flex-1">{h.name}</span>
+                  <span className={`shrink-0 font-mono text-xs ${status === "Ready" ? "text-ink" : "text-muted"}`}>{status}</span>
+                  <Mark on={on} />
+                </button>
+              );
+            })}
+          </div>
+
           {selected && (health?.harnesses.find((row) => row.id === link.id)?.models.length ?? 0) > 0 && (
             <div className="border-t border-line px-1.5 py-1.5">
               <p className="px-1.5 py-1 font-mono text-xs tracking-widest text-muted uppercase">Model</p>
@@ -317,7 +418,10 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
             )}
             {!computer.mobile && selected && health && !link.installed && (
               <>
-                <p>{selected.name} isn&apos;t installed. Run this, then run {selected.signIn} once to sign in.</p>
+                <p>
+                  {selected.name} isn&apos;t installed. Run this, then run <code className="font-mono">{selected.signIn}</code> once to sign in.
+                  {selected.id === "openrouter" ? " (Or set OPENROUTER_API_KEY in the bridge environment.)" : ""}
+                </p>
                 <Command
                   text={installCommand(selected.id, computer.os)}
                   copied={copied === "install"}
@@ -328,7 +432,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
             {selected && link.connected && (
               <p className="text-ink">
                 {selected.name}
-                {link.modelName ? ` · ${link.modelName}` : ""} is teaching.
+                {link.modelName ? ` · ${link.modelName}` : ""} is teaching · native web access on.
               </p>
             )}
             {!computer.mobile && (

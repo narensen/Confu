@@ -17,6 +17,9 @@ type Props = {
   // Study sessions: which files are papers (recognised automatically), and the way to their passes.
   paperIds?: Set<string>;
   onPaper?: (docId: string) => void;
+  // Side-by-side split PDF reader toggle.
+  splitOpen?: boolean;
+  onToggleSplit?: () => void;
 };
 
 type Slot = { id: string; left: number; width: number };
@@ -50,7 +53,7 @@ function liveOrder(ids: string[], from: string, insert: number): string[] {
 
 // The PDFs open as tabs above the viewer. Closing one only hides it: every
 // PDF is in the Files tab, where they're opened again or deleted.
-export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose, onReorder, onAddClick, addLabel = "+ Add PDF", paperIds, onPaper }: Props) {
+export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose, onReorder, onAddClick, addLabel = "+ Add PDF", paperIds, onPaper, splitOpen = false, onToggleSplit }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const pending = useRef<{ id: string; x: number } | null>(null);
@@ -307,6 +310,23 @@ export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose
             <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h7M9 17h5" />
           </svg>
           Open its passes
+        </button>
+      )}
+      {onToggleSplit && docs.length > 0 && (
+        <button
+          type="button"
+          onClick={onToggleSplit}
+          aria-pressed={splitOpen}
+          title={splitOpen ? "Close side-by-side reader" : "Split view: read two pages or PDFs side by side"}
+          className={`hidden shrink-0 items-center gap-1.5 border-l border-ink/15 px-2.5 text-xs font-medium transition duration-200 sm:flex ${
+            splitOpen ? "bg-ink text-on-ink" : "text-muted hover:bg-panel hover:text-ink"
+          }`}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M12 4v16" />
+          </svg>
+          <span className="hidden lg:inline">Split</span>
         </button>
       )}
       <button

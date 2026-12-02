@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { deleteDocument } from "@/components/dashboard/actions";
 import type { RegionCapture, TextSelection } from "@/components/pdf/PdfViewer";
 import { JSON_HEADERS, KEY_ERROR_EVENT, notifyAiUsed, readAiError } from "@/lib/ai-errors";
+import { LLM_PROVIDERS } from "@/lib/ai-providers";
 import { GROQ_LINK, teachWithHarness, type TutorLink } from "@/lib/harness-client";
 import { harnessById } from "@/lib/harnesses";
 import { HarnessBar } from "@/components/workspace/HarnessBar";
@@ -103,6 +104,7 @@ export type SendRequest = {
   selection?: { text: string; page: number; documentId: string } | null;
   highlightId?: string | null;
   figure?: { page: number; documentId: string } | null;
+  documentIds?: string[];
 };
 
 // Which files the tutor may cite for the next question. The open file starts
@@ -111,6 +113,7 @@ export type CiteFiles = {
   ids: string[];
   custom: boolean;
   onToggle: (id: string) => void;
+  onPickIds: (ids: string[]) => void;
   onAll: () => void;
   onOpenOnly: () => void;
 };
@@ -179,6 +182,36 @@ export function Workspace({
   const practice = useExamPractice(session.id, initialAttempts);
   const [examDate, setExamDate] = useState(session.examDate);
   const [citeMode, setCiteModeOn] = useState(session.citeMode === true);
+  // Guided ("Don't spoil it") mode: hints and step-checks instead of immediate spoilers.
+  const guided = useSyncExternalStore(
+    (fn) => {
+      window.addEventListener("confu:guided", fn);
+      window.addEventListener("storage", fn);
+      return () => {
+        window.removeEventListener("confu:guided", fn);
+        window.removeEventListener("storage", fn);
+      };
+    },
+    () => {
+      try {
+        return localStorage.getItem("confu:guided") === "1";
+      } catch {
+        return false;
+      }
+    },
+    () => false,
+  );
+  const setGuided = useCallback((on: boolean) => {
+    try {
+      localStorage.setItem("confu:guided", on ? "1" : "0");
+    } catch {}
+    window.dispatchEvent(new Event("confu:guided"));
+  }, []);
+  // Source label per assistant message generated in this visit (e.g., "PDFs only", "Claude · Web").
+  const [replySources, setReplySources] = useState<Record<string, string>>({});
+  // Side-by-side split PDF reader: secondary document id (can be the same PDF at another page).
+  const [splitDocId, setSplitDocId] = useState<string | null>(null);
+  const splitDoc = useMemo(() => (splitDocId ? (docs.find((d) => d.id === splitDocId && d.hasPdf) ?? null) : null), [docs, splitDocId]);
   // null until the student picks files. Until then the open file is the only one cited.
   const [citeTouched, setCiteTouched] = useState(false);
   const [citePicked, setCitePicked] = useState<string[]>([]);
@@ -513,7 +546,7 @@ export function Workspace({
       const userId = `local-u-${Date.now()}`;
       const replyId = `local-a-${Date.now()}`;
       const where = req.selection ?? req.figure ?? (activeDoc ? { page, documentId: activeDoc.id } : null);
-      const citing = multi && !req.action.startsWith("pass") ? citeIds : [];
+      const citing = req.documentIds?.length ? req.documentIds : multi && !req.action.startsWith("pass") ? citeIds : [];
       const content = displayUserTurn({
         action: req.action,
         message: req.message,
@@ -527,6 +560,15 @@ export function Workspace({
         ),
       });
       const meta = { page_number: where?.page ?? null, document_id: where?.documentId ?? null };
+      const cloudProvider = keyInfo?.provider ?? "groq";
+      const sourceLabel = citeMode
+        ? "PDFs only"
+        : viaHarness
+          ? `${harnessById(harness.id)?.name || "Harness"} · Web`
+          : cloudProvider === "openrouter" && (keyInfo?.model ?? "").includes(":online")
+            ? "OpenRouter · Web"
+            : LLM_PROVIDERS[cloudProvider].name;
+      setReplySources((prev) => ({ ...prev, [replyId]: sourceLabel }));
       setMessages((m) => [
         ...m,
         { id: userId, role: "user", action: req.action, content, ...meta, highlight_id: req.highlightId ?? null, created_at: now },
@@ -557,6 +599,7 @@ export function Workspace({
               highlightId: req.highlightId ?? null,
               documentIds: citing.length ? citing : undefined,
               local: true,
+              guided,
             }),
           });
           if (!prepared.ok) throw new Error(await readAiError(prepared));
@@ -619,6 +662,7 @@ export function Workspace({
             selection: req.selection ?? null,
             highlightId: req.highlightId ?? null,
             documentIds: citing.length ? citing : undefined,
+            guided,
           }),
         });
         if (!res.ok || !res.body) throw new Error(await readAiError(res));
@@ -672,7 +716,7 @@ export function Workspace({
         window.setTimeout(refreshProgress, 10000);
       }
     },
-    [activeDoc, activeTopic, citeIds, docs, labelOf, locked, multi, page, refreshProgress, revealGate, revealTutor, session.id, topics],
+    [activeDoc, activeTopic, citeIds, citeMode, docs, guided, keyInfo?.model, keyInfo?.provider, labelOf, locked, multi, page, refreshProgress, revealGate, revealTutor, session.id, topics],
   );
 
   // Keep a tutor answer. It is copied (with the question it answered) under
@@ -1823,6 +1867,26 @@ export function Workspace({
       onGroupAttached: syncAttachedGroupDocs,
       onReconcileGroupDocs: reconcileGroupDocs,
       onBulkUploadToGroup: bulkUploadToGroup,
+      onStudyGroup: (group, mode) => {
+        const groupDocIds = group.document_ids.filter((id) => docs.some((d) => d.id === id));
+        if (!groupDocIds.length) return;
+        setCiteTouched(true);
+        setCitePicked(groupDocIds);
+        if (wideRef.current && !docked) setTool(null);
+        void send(
+          mode === "quiz"
+            ? {
+                action: "quiz",
+                documentIds: groupDocIds,
+                message: `Quiz me across the "${group.name}" chapter group: ask 1 targeted conceptual question that connects ideas from these chapters. Don't reveal the answer.`,
+              }
+            : {
+                action: "chat",
+                documentIds: groupDocIds,
+                message: `Synthesize the core ideas across the "${group.name}" chapter group: how the chapters connect, key recurring themes or formulas, and any subtle contrasts worth remembering.`,
+              },
+        );
+      },
     },
     draftGoal: session.draftGoal ?? "",
     setup: { upload: uploading, incoming, settled: uploadsSettled, job: planJob, setJob: setPlanJob },
@@ -1847,6 +1911,10 @@ export function Workspace({
     exam: { practice, examDate, onExamDate: saveExamDate },
     citeMode,
     onCiteMode: setCiteMode,
+    groups,
+    guided,
+    onGuided: setGuided,
+    replySources,
     citeFiles: multi
       ? {
           ids: citeIds,
@@ -1854,6 +1922,11 @@ export function Workspace({
           onToggle: (id: string) => {
             setCiteTouched(true);
             setCitePicked(citeIds.includes(id) ? (citeIds.length === 1 ? citeIds : citeIds.filter((x) => x !== id)) : [...citeIds, id]);
+          },
+          onPickIds: (ids: string[]) => {
+            if (!ids.length) return;
+            setCiteTouched(true);
+            setCitePicked(ids);
           },
           onAll: () => {
             setCiteTouched(true);
@@ -1921,6 +1994,9 @@ export function Workspace({
         onShortcuts={wide ? () => setShortcutsOpen(true) : undefined}
         tutors={
           <HarnessBar
+            cloudProvider={keyInfo?.provider ?? "groq"}
+            cloudModel={keyInfo?.model ?? null}
+            onCloudKeyUpdated={setKeyInfo}
             onChange={(link) => {
               harnessRef.current = link;
               setLocalTutor(link.id !== "groq");
@@ -2033,80 +2109,153 @@ export function Workspace({
                     openTool("passes");
                   }
             }
+            splitOpen={Boolean(splitDoc)}
+            onToggleSplit={
+              wide && docs.some((d) => d.hasPdf)
+                ? () => {
+                    if (splitDoc) {
+                      setSplitDocId(null);
+                    } else {
+                      const other = docs.find((d) => d.hasPdf && d.id !== activeDoc?.id) ?? docs.find((d) => d.hasPdf);
+                      if (other) setSplitDocId(other.id);
+                    }
+                  }
+                : undefined
+            }
           />
-          <div className="relative min-h-0 flex-1">
-            {activeDoc && !activeDoc.hasPdf && pendingSource(activeDoc) && pendingSource(activeDoc)!.kind !== "paper" ? (
-              <PendingSourceCard key={activeDoc.id} doc={activeDoc} busy={Boolean(uploadStatus)} onAttach={attachPdf} />
-            ) : activeDoc && !activeDoc.hasPdf ? (
-              <PaperCard key={activeDoc.id} doc={activeDoc} busy={Boolean(uploadStatus)} onAttach={(file) => void attachPdf(activeDoc.id, file)} />
-            ) : activeDoc && !tabsKnown ? (
-              <div className="h-full bg-viewer" />
-            ) : activeDoc ? (
-              <PdfViewer
-                key={activeDoc.id}
-                url={activeDoc.url}
-                documentId={activeDoc.id}
-                initialPage={activeDoc.lastPage}
-                goTo={goTo}
-                highlights={docHighlights}
-                busy={Boolean(busy)}
-                focusMode={focusMode}
-                onToggleFocus={toggleFocus}
-                onPageChange={onPageChange}
-                onLoaded={viewerLoaded}
-                onTextAction={onTextAction}
-                onSaveHighlight={saveHighlight}
-                onUpdateHighlight={updateHighlight}
-                onDeleteHighlight={deleteHighlight}
-                onPin={(selection) => setPinDraft({ page: selection.page, text: selection.text.slice(0, 500) })}
-                onRegion={onRegion}
-              />
-            ) : docs.length ? (
-              <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">
-                <p className="font-serif text-2xl">Nothing open</p>
-                <p className="max-w-sm text-sm text-muted">Everything is in Files. Open something there to read it here.</p>
-                <button
-                  type="button"
-                  onClick={() => openTool("files")}
-                  className="mt-3 rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition hover:-translate-y-px hover:shadow-hard-sm"
-                >
-                  Open Files
-                </button>
-              </div>
-            ) : (
-              <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">
-                <p className="font-serif text-2xl">{isPaper ? "No papers yet" : "Nothing in this session yet"}</p>
-                <p className="max-w-sm text-sm text-muted">
-                  {isPaper
-                    ? "Add papers by arXiv ID, DOI, link or title. No PDF needed."
-                    : "Add PDFs, slides, Word docs, web pages saved as PDFs, YouTube lectures, Google Drive or Zotero. The tutor still works from your goal meanwhile."}
-                </p>
-                <div className="mt-3 flex flex-wrap justify-center gap-2">
+          <div className="relative flex min-h-0 flex-1">
+            <div className="relative min-h-0 min-w-0 flex-1">
+              {activeDoc && !activeDoc.hasPdf && pendingSource(activeDoc) && pendingSource(activeDoc)!.kind !== "paper" ? (
+                <PendingSourceCard key={activeDoc.id} doc={activeDoc} busy={Boolean(uploadStatus)} onAttach={attachPdf} />
+              ) : activeDoc && !activeDoc.hasPdf ? (
+                <PaperCard key={activeDoc.id} doc={activeDoc} busy={Boolean(uploadStatus)} onAttach={(file) => void attachPdf(activeDoc.id, file)} />
+              ) : activeDoc && !tabsKnown ? (
+                <div className="h-full bg-viewer" />
+              ) : activeDoc ? (
+                <PdfViewer
+                  key={activeDoc.id}
+                  url={activeDoc.url}
+                  documentId={activeDoc.id}
+                  initialPage={activeDoc.lastPage}
+                  goTo={goTo}
+                  highlights={docHighlights}
+                  busy={Boolean(busy)}
+                  focusMode={focusMode}
+                  onToggleFocus={toggleFocus}
+                  onPageChange={onPageChange}
+                  onLoaded={viewerLoaded}
+                  onTextAction={onTextAction}
+                  onSaveHighlight={saveHighlight}
+                  onUpdateHighlight={updateHighlight}
+                  onDeleteHighlight={deleteHighlight}
+                  onPin={(selection) => setPinDraft({ page: selection.page, text: selection.text.slice(0, 500) })}
+                  onRegion={onRegion}
+                  onCheckPage={(p) => {
+                    const where = multi ? `${activeDoc.label} p. ${p}` : `p. ${p}`;
+                    void send({
+                      action: "quiz",
+                      message: `Ask me 2 short comprehension questions strictly from ${where} to check that I understood this page before moving on. Don't reveal the answers.`,
+                    });
+                  }}
+                />
+              ) : docs.length ? (
+                <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">
+                  <p className="font-serif text-2xl">Nothing open</p>
+                  <p className="max-w-sm text-sm text-muted">Everything is in Files. Open something there to read it here.</p>
                   <button
-                    onClick={isPaper ? () => setAddPaperOpen(true) : () => setAddMaterialOpen(true)}
-                    className="rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition hover:-translate-y-px hover:shadow-hard-sm"
+                    type="button"
+                    onClick={() => openTool("files")}
+                    className="mt-3 rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition hover:-translate-y-px hover:shadow-hard-sm"
                   >
-                    {isPaper ? "+ Add papers" : "+ Add material"}
+                    Open Files
                   </button>
-                  {isPaper && (
-                    <button onClick={openRecommendPapers} className="rounded-lg border border-ink bg-panel px-4 py-2 text-sm font-medium transition hover:-translate-y-px hover:shadow-hard-sm">
-                      Suggest papers for my goal
+                </div>
+              ) : (
+                <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">
+                  <p className="font-serif text-2xl">{isPaper ? "No papers yet" : "Nothing in this session yet"}</p>
+                  <p className="max-w-sm text-sm text-muted">
+                    {isPaper
+                      ? "Add papers by arXiv ID, DOI, link or title. No PDF needed."
+                      : "Add PDFs, slides, Word docs, web pages saved as PDFs, YouTube lectures, Google Drive or Zotero. The tutor still works from your goal meanwhile."}
+                  </p>
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    <button
+                      onClick={isPaper ? () => setAddPaperOpen(true) : () => setAddMaterialOpen(true)}
+                      className="rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition hover:-translate-y-px hover:shadow-hard-sm"
+                    >
+                      {isPaper ? "+ Add papers" : "+ Add material"}
                     </button>
-                  )}
+                    {isPaper && (
+                      <button onClick={openRecommendPapers} className="rounded-lg border border-ink bg-panel px-4 py-2 text-sm font-medium transition hover:-translate-y-px hover:shadow-hard-sm">
+                        Suggest papers for my goal
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {activeDoc?.hasPdf && (
+                <PagePins
+                  sessionId={session.id}
+                  documentId={activeDoc.id}
+                  page={activeDoc.lastPage || 1}
+                  draft={pinDraft}
+                  onExplain={() => {
+                    setMobileView("pdf");
+                    setExplain({ documentId: activeDoc.id, page: activeDoc.lastPage || 1, topic: activeTopic?.title ?? "" });
+                  }}
+                />
+              )}
+            </div>
+            {wide && splitDoc && tabsKnown && (
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-ink">
+                <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-paper px-2.5 text-xs">
+                  <span className="font-mono text-[10px] tracking-wider text-muted uppercase">Side by side</span>
+                  <select
+                    aria-label="Second reader document"
+                    value={splitDoc.id}
+                    onChange={(e) => setSplitDocId(e.target.value)}
+                    className="min-w-0 flex-1 truncate rounded border border-line bg-panel px-2 py-0.5 text-xs text-ink outline-none focus:border-ink"
+                  >
+                    {docs
+                      .filter((d) => d.hasPdf)
+                      .map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.label}: {d.title}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setSplitDocId(null)}
+                    aria-label="Close split view"
+                    title="Close side-by-side reader"
+                    className="rounded px-1.5 py-0.5 text-muted hover:bg-panel hover:text-ink"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="relative min-h-0 flex-1">
+                  <PdfViewer
+                    key={`split-${splitDoc.id}`}
+                    url={splitDoc.url}
+                    documentId={splitDoc.id}
+                    initialPage={splitDoc.lastPage || 1}
+                    goTo={null}
+                    highlights={highlights.filter((h) => h.document_id === splitDoc.id)}
+                    busy={Boolean(busy)}
+                    focusMode={focusMode}
+                    onToggleFocus={toggleFocus}
+                    onPageChange={() => {}}
+                    onTextAction={(action, selection, message) => {
+                      void send({ action, message, selection: { text: selection.text, page: selection.page, documentId: splitDoc.id } });
+                    }}
+                    onSaveHighlight={saveHighlight}
+                    onUpdateHighlight={updateHighlight}
+                    onDeleteHighlight={deleteHighlight}
+                    onRegion={onRegion}
+                  />
                 </div>
               </div>
-            )}
-            {activeDoc?.hasPdf && (
-              <PagePins
-                sessionId={session.id}
-                documentId={activeDoc.id}
-                page={activeDoc.lastPage || 1}
-                draft={pinDraft}
-                onExplain={() => {
-                  setMobileView("pdf");
-                  setExplain({ documentId: activeDoc.id, page: activeDoc.lastPage || 1, topic: activeTopic?.title ?? "" });
-                }}
-              />
             )}
           </div>
         </section>

@@ -5,7 +5,7 @@ import { ExamProgress } from "@/components/exam/ExamProgress";
 import { PracticePanel } from "@/components/exam/PracticePanel";
 import type { ExamPractice } from "@/components/exam/useExamPractice";
 import type { PaperReview } from "@/lib/paper";
-import type { ChatMessage, Highlight, LearnerMemory, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan, TopicStatus } from "@/lib/types";
+import type { ChatMessage, GroupSummary, Highlight, LearnerMemory, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan, TopicStatus } from "@/lib/types";
 import { ChatPanel } from "./ChatPanel";
 import { CiteResolver, type CiteTarget } from "./CitePreview";
 import type { HighlightColor } from "@/lib/highlights";
@@ -83,6 +83,10 @@ export type PanelProps = {
   citeMode: boolean;
   onCiteMode: (on: boolean) => void;
   citeFiles: CiteFiles | null;
+  groups: GroupSummary[];
+  guided: boolean;
+  onGuided: (on: boolean) => void;
+  replySources: Record<string, string>;
   // Moving to another view from inside one ("Open the plan", "Practise these").
   onView: (view: Tab) => void;
 };
@@ -158,6 +162,8 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             busy={props.busy}
             plan={plan}
             docs={props.docs}
+            groups={props.groups}
+            memory={props.memory}
             activeTopic={props.activeTopic}
             topics={topics}
             onSend={props.onSend}
@@ -171,6 +177,9 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             citeMode={props.citeMode}
             onCiteMode={props.onCiteMode}
             citeFiles={props.citeFiles}
+            guided={props.guided}
+            onGuided={props.onGuided}
+            replySources={props.replySources}
             activeDocId={props.paper.activeDocId}
             paperFocus={(() => {
               const r = activePaper ? props.paper.reviews[activePaper.id] : undefined;
@@ -279,7 +288,15 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
               }}
             />
           ) : (
-            <MemoryPanel memory={props.memory} plan={plan} topics={topics} />
+            <MemoryPanel
+              memory={props.memory}
+              plan={plan}
+              topics={topics}
+              docs={props.docs}
+              busy={Boolean(props.busy)}
+              onJump={props.onJump}
+              onSend={props.onSend}
+            />
           ))}
       </div>
     </CiteResolver>

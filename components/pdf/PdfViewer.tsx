@@ -111,6 +111,7 @@ type Props = {
   onUpdateHighlight?: (h: Highlight, patch: { color?: HighlightColor; note?: string | null }) => void;
   onDeleteHighlight?: (h: Highlight) => void;
   onRegion: (capture: RegionCapture, message?: string) => void;
+  onCheckPage?: (page: number) => void;
 };
 
 type Popover =
@@ -817,6 +818,21 @@ export default function PdfViewer(props: Props) {
         </div>
         <div className="min-w-0 flex-1" />
         <span className="hidden truncate px-2 text-xs text-muted @7xl:inline">Select text to ask about it</span>
+        {props.onCheckPage && numPages > 0 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => props.onCheckPage?.(current)}
+            title={`Test your understanding of page ${current} before turning it`}
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 text-xs font-medium text-ink transition hover:border-ink hover:bg-paper disabled:pointer-events-none disabled:opacity-40"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
+              <path d="M9 11l3 3L22 4" />
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+            </svg>
+            <span className="hidden @md:inline">Check page</span>
+          </button>
+        )}
         <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
         <div role="group" aria-label="Focus" className="flex items-center gap-0.5">
           <FocusSound />
@@ -1094,6 +1110,9 @@ export default function PdfViewer(props: Props) {
                 </PopButton>
                 <PopButton disabled={busy} onClick={() => runText("simplify")}>
                   Simplify
+                </PopButton>
+                <PopButton disabled={busy} onClick={() => runText("ladder")}>
+                  Basics
                 </PopButton>
                 <span className="mx-0.5 h-4 w-px bg-line" />
                 <span className="flex items-center gap-0.5 pl-1" role="group" aria-label="Highlight">

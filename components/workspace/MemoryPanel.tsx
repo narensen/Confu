@@ -1,9 +1,27 @@
 "use client";
 
 import { Eyebrow } from "@/components/ui";
-import type { LearnerMemory, PlanTopic, StudyPlan } from "@/lib/types";
+import type { LearnerMemory, PlanTopic, SessionDoc, StudyPlan } from "@/lib/types";
+import { ConceptMap } from "./ConceptMap";
+import type { SendRequest } from "./Workspace";
 
-export function MemoryPanel({ memory, plan, topics }: { memory: LearnerMemory; plan: StudyPlan | null; topics: PlanTopic[] }) {
+export function MemoryPanel({
+  memory,
+  plan,
+  topics,
+  docs,
+  busy,
+  onJump,
+  onSend,
+}: {
+  memory: LearnerMemory;
+  plan: StudyPlan | null;
+  topics: PlanTopic[];
+  docs: SessionDoc[];
+  busy: boolean;
+  onJump: (page: number, docId?: string | null) => void;
+  onSend: (req: SendRequest) => void;
+}) {
   const empty =
     !memory.summary && !memory.understood.length && !memory.struggling.length && !memory.misconceptions.length && !memory.open_questions.length;
 
@@ -19,6 +37,8 @@ export function MemoryPanel({ memory, plan, topics }: { memory: LearnerMemory; p
           memory.summary && <p className="mt-4 border-l-2 border-ink pl-3 text-sm leading-relaxed text-ink/80">{memory.summary}</p>
         )}
       </section>
+
+      <ConceptMap memory={memory} topics={topics} docs={docs} busy={busy} onJump={onJump} onSend={onSend} />
 
       <div className="grid gap-5">
         <List title="Understood" mark="bg-ok" items={memory.understood} delay={60} />

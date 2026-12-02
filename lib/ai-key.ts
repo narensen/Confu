@@ -1,3 +1,5 @@
+import { looksLikeProviderKey } from "@/lib/ai-providers";
+
 // Shared between client and server.
 export const KEY_ERRORS = {
   required: "GROQ_KEY_REQUIRED",
@@ -5,5 +7,5 @@ export const KEY_ERRORS = {
 } as const;
 
 export function looksLikeGroqKey(key: string) {
-  return /^gsk_[A-Za-z0-9]{20,}$/.test(key);
+  return looksLikeProviderKey("groq", key);
 }

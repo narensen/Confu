@@ -175,6 +175,7 @@ export type TutorAction =
   | "summarize"
   | "context"
   | "simplify"
+  | "ladder"
   | "figure"
   | "quiz"
   | "teach"
@@ -192,6 +193,7 @@ export const TUTOR_ACTIONS = [
   "summarize",
   "context",
   "simplify",
+  "ladder",
   "figure",
   "quiz",
   "teach",

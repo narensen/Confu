@@ -75,6 +75,7 @@ type Props = {
   onGroupAttached?: (groupId: string) => Promise<void>;
   onReconcileGroupDocs?: (nextGroups: GroupSummary[]) => void;
   onBulkUploadToGroup?: (groupId: string, files: File[]) => Promise<void> | void;
+  onStudyGroup?: (group: GroupSummary, mode: "quiz" | "synthesize") => void;
   onOpen: (docId: string) => void;
   onCloseTab: (doc: SessionDoc) => void;
   onDelete: (doc: SessionDoc) => void;
@@ -93,6 +94,7 @@ export function GroupsPanel({
   onGroupAttached,
   onReconcileGroupDocs,
   onBulkUploadToGroup,
+  onStudyGroup,
   onOpen,
   onCloseTab,
   onDelete,
@@ -482,6 +484,7 @@ export function GroupsPanel({
               onDetach={() => handleDetach(g)}
               onDelete={() => handleDelete(g)}
               onManage={() => setManagingId(g.id)}
+              onStudyGroup={onStudyGroup ? (mode) => onStudyGroup(g, mode) : undefined}
               onBulkUpload={
                 onBulkUploadToGroup && !g.id.startsWith("temp-")
                   ? async (files) => {
@@ -612,6 +615,7 @@ function GroupRow({
   onDetach,
   onDelete,
   onManage,
+  onStudyGroup,
   onBulkUpload,
 }: {
   group: GroupSummary;
@@ -632,6 +636,7 @@ function GroupRow({
   onDetach: () => void;
   onDelete: () => void;
   onManage: () => void;
+  onStudyGroup?: (mode: "quiz" | "synthesize") => void;
   onBulkUpload?: (files: File[]) => Promise<void> | void;
 }) {
   const [dragKind, setDragKind] = useState<"doc" | "files" | null>(null);
@@ -940,7 +945,25 @@ function GroupRow({
 
           {/* Group footer actions */}
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {onStudyGroup && inGroup.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onStudyGroup("quiz")}
+                    className="font-medium text-ink underline underline-offset-2 transition-opacity hover:opacity-70"
+                  >
+                    Quiz group
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStudyGroup("synthesize")}
+                    className="text-muted underline underline-offset-2 transition-colors hover:text-ink"
+                  >
+                    Synthesize
+                  </button>
+                </>
+              )}
               {onBulkUpload && inGroup.length > 0 && (
                 <button
                   type="button"

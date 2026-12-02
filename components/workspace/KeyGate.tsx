@@ -6,7 +6,7 @@ import { Eyebrow } from "@/components/ui";
 import type { KeyInfo } from "@/lib/groq-keys";
 
 // Shown in place of the tutor when a regular (non-admin) user has no usable
-// Groq key for this session.
+// cloud API key for this session (and isn't using a local harness).
 export function KeyGate({
   sessionId,
   notice,
@@ -30,42 +30,21 @@ export function KeyGate({
       <div className="flex-1 overflow-y-auto px-6 py-8">
         <div className="animate-enter mx-auto max-w-md space-y-6">
           <header>
-            <Eyebrow>Bring your own key</Eyebrow>
-            <h2 className="mt-1 font-serif text-2xl leading-tight">Add your Groq API key</h2>
+            <Eyebrow>Bring your own AI</Eyebrow>
+            <h2 className="mt-1 font-serif text-2xl leading-tight">Add an LLM API key</h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              The tutor, planner and figure reader run on your own Groq account. You can still read your PDFs without a key.
+              Connect Groq, OpenRouter, or OpenCode — or switch to a local harness (Claude, ChatGPT, Gemini, Grok, OpenCode, or OpenRouter) from the tutor menu above. You can still read your PDFs without a key.
             </p>
           </header>
 
           {notice && <p className="animate-pop rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">{notice}</p>}
 
-          <ol className="space-y-3 text-sm">
-            {[
-              <>
-                Open{" "}
-                <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="font-medium underline underline-offset-4">
-                  console.groq.com/keys
-                </a>{" "}
-                and sign in (there&apos;s a free tier).
-              </>,
-              <>
-                Create an API key and copy it. It starts with <code className="font-mono text-xs">gsk_</code>.
-              </>,
-              <>Paste it below and choose where to save it.</>,
-            ].map((step, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-ink font-mono text-xs">{i + 1}</span>
-                <span className="pt-0.5 leading-relaxed text-muted">{step}</span>
-              </li>
-            ))}
-          </ol>
-
           <GroqKeyForm sessionId={sessionId} allowScopeChoice onSaved={onSaved} />
 
           <p className="text-xs leading-relaxed text-muted">
             <span className="font-medium text-ink">We only use your key to run the requests you make here.</span> We never share,
-            sell or log it. It&apos;s checked with Groq, then encrypted before it&apos;s stored, and only its last four characters
-            are ever shown. Usage is billed to your Groq account. Remove it any time in{" "}
+            sell or log it. It&apos;s verified with your provider, then encrypted before it&apos;s stored, and only its last four characters
+            are ever shown. Remove or switch providers any time in{" "}
             <Link href="/settings" className="underline underline-offset-2">
               Settings
             </Link>

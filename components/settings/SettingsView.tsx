@@ -5,6 +5,7 @@ import { KeyManager } from "@/components/keys/KeyManager";
 import { ghostButtonClass } from "@/components/ui";
 import { UsageSection, type UsageKey } from "@/components/usage/UsageSection";
 import { MODELS } from "@/lib/groq";
+import type { LlmProviderId } from "@/lib/ai-providers";
 import type { KeyInfo } from "@/lib/groq-keys";
 import { SITE } from "@/lib/site";
 import { DeleteAccount, EmailField, NameField, PasswordForm, ResetLinkButton, SignOutEverywhereButton } from "./AccountForms";
@@ -23,7 +24,7 @@ export type SettingsData = {
   lastSignInAt: string | null;
   providers: string[]; // how they can sign in: "email" (password), "google"…
   account: KeyInfo | null;
-  sessionKeys: { id: string; sessionId: string; last4: string; title: string }[];
+  sessionKeys: { id: string; sessionId: string; last4: string; title: string; provider: LlmProviderId; model: string | null }[];
   usageKeys: UsageKey[];
 };
 
@@ -35,7 +36,7 @@ export function SettingsView(d: SettingsData) {
     { id: "appearance", label: "Appearance" },
     { id: "security", label: "Sign-in & security" },
     { id: "ai", label: "Your AI" },
-    ...(d.owner ? [] : [{ id: "api-key", label: "API key" }]),
+    { id: "api-key", label: "LLM & API key" },
     { id: "usage", label: "Usage" },
     { id: "reminders", label: "Reminders & calendar" },
     { id: "help", label: "Help & legal" },
@@ -119,29 +120,27 @@ export function SettingsView(d: SettingsData) {
             title="Your AI"
             description="Confu is free and open source. The tutor runs on an AI you bring, so there's nothing to pay Confu for."
           >
-            <Row label="A Groq API key" hint="Free at console.groq.com. Add it below and every session uses it. Groq's free tier has daily limits; see Usage.">
-              <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className={`${ghostButtonClass} py-1 text-xs`}>
-                Get a key
+            <Row label="Groq, OpenRouter, or OpenCode" hint="Bring an API key from Groq (free tier), OpenRouter (hundreds of models), or OpenCode Zen. Configure it below.">
+              <a href="#api-key" className={`${ghostButtonClass} py-1 text-xs`}>
+                Configure
               </a>
             </Row>
             <Row
-              label="An AI on your computer"
-              hint="Signed in to Claude, ChatGPT (Codex), Gemini or Grok on a Mac, Windows or Linux computer? Pick it from Tutors in any session. Confu asks once, then connects by itself."
+              label="An AI harness on your computer"
+              hint="Using Claude, ChatGPT (Codex), Gemini, Grok, OpenCode, or OpenRouter on Mac, Windows, or Linux? Pick it from Tutors in any session — every harness runs with native internet access."
             >
               <span className="text-sm text-muted">In a session</span>
             </Row>
             {d.owner && (
-              <Row label="Server keys" hint="You run this deployment, so your requests use the server's GROQ_API_KEYS.">
-                <span className="text-sm">On</span>
+              <Row label="Server keys" hint="When no personal API key is saved below, your requests fall back to the server's GROQ_API_KEYS.">
+                <span className="text-sm">{d.account ? "Fallback" : "Active"}</span>
               </Row>
             )}
           </Section>
 
-          {!d.owner && (
-            <Section id="api-key" title="API key" description="Your Groq key, encrypted at rest. Only its last four characters are ever shown.">
-              <KeyManager initialAccount={d.account} initialOverrides={d.sessionKeys} />
-            </Section>
-          )}
+          <Section id="api-key" title="LLM & API key" description="Choose Groq, OpenRouter, or OpenCode. Keys are encrypted at rest; only the last four characters are ever shown.">
+            <KeyManager initialAccount={d.account} initialOverrides={d.sessionKeys} ownerFallback={d.owner} />
+          </Section>
 
           <Section id="usage" title="Usage" description="Tokens used by your requests over the last 24 hours and 7 days.">
             <UsageSection

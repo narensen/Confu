@@ -159,6 +159,12 @@ export function buildUserInstruction(input: {
       return `${passage}Help me understand the context of this passage: what problem it addresses, which earlier ideas it relies on (cite pages), what it sets up next, and why it matters for my goal.${q ? `\nAlso: ${q}` : ""}`;
     case "simplify":
       return `${passage}Explain this passage in plain language, step by step, with one concrete example. Then restate it precisely in the document's terms so I can connect the two.${q ? `\nAlso: ${q}` : ""}`;
+    case "ladder":
+      return `${passage}I'm lost on this passage. Walk me up a 3-step ladder:
+1. **Intuition** — one plain-English sentence with zero jargon.
+2. **Prerequisite** — the earlier idea this builds on (briefly refreshed).
+3. **What this passage says** — connect the intuition back to the exact phrasing/notation here.
+End with one quick check question.${q ? `\nAlso: ${q}` : ""}`;
     case "figure":
       return `I captured a region on ${figure ? cite(materials, figure.label, figure.page) : "a page"} (figure, table, diagram or equation).
 Vision notes:

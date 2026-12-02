@@ -1,6 +1,6 @@
 "use client";
 
-import { BRIDGE_ORIGIN, type HarnessId, type TeachEffort, type TutorEngine } from "@/lib/harnesses";
+import { BRIDGE_ORIGIN, isHarnessId, type HarnessId, type TeachEffort, type TutorEngine } from "@/lib/harnesses";
 
 const ENGINE_KEY = "confu:tutor-engine";
 const EFFORT_KEY = "confu:tutor-effort";
@@ -14,6 +14,7 @@ export type BridgeHarness = {
   name: string;
   installed: boolean;
   version: string | null;
+  internet?: boolean;
   model: string | null;
   modelName: string | null;
   models: BridgeModel[];
@@ -39,7 +40,8 @@ export function saveConsent(v: "yes" | "no") {
 export function storedTutor(): TutorEngine | null {
   if (typeof localStorage === "undefined") return null;
   const id = localStorage.getItem(ENGINE_KEY);
-  return id === "groq" || id === "claude" || id === "codex" || id === "antigravity" || id === "grok" ? id : null;
+  if (id === "groq") return "groq";
+  return isHarnessId(id) ? id : null;
 }
 
 export type TutorLink = {
@@ -66,7 +68,7 @@ export function loadTutorLink(): TutorLink {
   if (typeof localStorage === "undefined") return GROQ_LINK;
   const id = localStorage.getItem(ENGINE_KEY);
   const effort = localStorage.getItem(EFFORT_KEY) === "medium" ? "medium" : "low";
-  const engine: TutorEngine = id === "claude" || id === "codex" || id === "antigravity" || id === "grok" ? id : "groq";
+  const engine: TutorEngine = isHarnessId(id) ? id : "groq";
   const model = engine === "groq" ? null : modelMap()[engine] || null;
   // The bridge no longer asks for a code. Drop any code saved by an older page.
   localStorage.removeItem(TOKEN_KEY);

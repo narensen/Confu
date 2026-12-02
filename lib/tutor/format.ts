@@ -6,6 +6,7 @@ export const ACTION_LABELS: Record<TutorAction, string> = {
   summarize: "Summarize",
   context: "Understand context",
   simplify: "Explain simply",
+  ladder: "Build up from basics",
   figure: "Figure",
   quiz: "Check my understanding",
   teach: "Teach me",

@@ -40,12 +40,14 @@ const Body = z.object({
   documentIds: z.array(z.uuid()).max(60).optional(),
   // Prepare the lesson and hand it to a harness on the student's computer.
   local: z.boolean().optional(),
+  // Guided / Socratic coaching mode: nudge with hints instead of spoiling the full solution immediately.
+  guided: z.boolean().optional(),
 });
 
 const HISTORY_TURNS = 8;
 
 // Text actions on a selected passage that send it to spaced review.
-const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify"]);
+const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify", "ladder"]);
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -55,7 +57,7 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new Response("Invalid request", { status: 400 });
-  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, local = false } = parsed.data;
+  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, local = false, guided = false } = parsed.data;
   if (action === "chat" && !message?.trim() && !selection) return new Response("Empty message", { status: 400 });
 
   const state = await loadTutorState(supabase, sessionId);
@@ -196,7 +198,14 @@ export async function POST(request: Request) {
         citeMode,
         citeFiles,
       });
-  const system = prompt + saved;
+  const guidedBlock = guided
+    ? `\n\n## Guided mode ("Don't spoil it")
+The student turned ON Guided mode. Do NOT hand over the full final answer or complete derivation on the first turn unless they explicitly ask for the full solution. Instead:
+- Give one clear intuition or next-step hint.
+- If they showed an attempt, identify the exact first step that went wrong (or confirm what's right) before nudging the next step.
+- End with one concrete micro-step or question for them to try.`
+    : "";
+  const system = prompt + saved + guidedBlock;
   const instruction =
     ((isPaper || passAction) && buildPaperInstruction(action, paper, review, message)) ||
     buildUserInstruction({ action, message, materials, selection: sel, topic, figure });

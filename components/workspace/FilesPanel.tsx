@@ -33,6 +33,7 @@ export type FilesProps = {
   onGroupAttached?: (groupId: string) => Promise<void>;
   onReconcileGroupDocs?: (nextGroups: GroupSummary[]) => void;
   onBulkUploadToGroup?: (groupId: string, files: File[]) => Promise<void> | void;
+  onStudyGroup?: (group: GroupSummary, mode: "quiz" | "synthesize") => void;
 };
 
 // Every file in the session (PDFs, and slides or documents converted to
@@ -59,6 +60,7 @@ export function FilesPanel({
   onGroupAttached,
   onReconcileGroupDocs,
   onBulkUploadToGroup,
+  onStudyGroup,
 }: FilesProps) {
   const [draggingDoc, setDraggingDoc] = useState<DraggedDoc | null>(null);
   const [overUngrouped, setOverUngrouped] = useState(false);
@@ -313,6 +315,7 @@ export function FilesPanel({
           onGroupAttached={onGroupAttached}
           onReconcileGroupDocs={onReconcileGroupDocs}
           onBulkUploadToGroup={onBulkUploadToGroup}
+          onStudyGroup={onStudyGroup}
           onOpen={onOpen}
           onCloseTab={onCloseTab}
           onDelete={onDelete}

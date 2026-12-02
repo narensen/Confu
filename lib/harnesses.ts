@@ -1,12 +1,12 @@
-// The four local coding harnesses a student can ask to teach. The browser
+// The local coding harnesses a student can ask to teach. The browser
 // never sees their login. A bridge on their own computer (public/bridge)
-// runs the CLI they already signed in to.
+// runs the CLI they already signed in to, with native web access enabled.
 
 export const BRIDGE_PORT = 17321;
 export const BRIDGE_ORIGIN = `http://127.0.0.1:${BRIDGE_PORT}`;
 
 export type DesktopOS = "mac" | "windows" | "linux";
-export type HarnessId = "claude" | "codex" | "antigravity" | "grok";
+export type HarnessId = "claude" | "codex" | "antigravity" | "grok" | "opencode" | "openrouter";
 export type TutorEngine = "groq" | HarnessId;
 export type TeachEffort = "low" | "medium";
 
@@ -23,9 +23,15 @@ export const HARNESSES: HarnessInfo[] = [
   { id: "codex", name: "ChatGPT", bin: "codex", signIn: "codex" },
   { id: "antigravity", name: "Gemini", bin: "agy", signIn: "agy" },
   { id: "grok", name: "Grok", bin: "grok", signIn: "grok" },
+  { id: "opencode", name: "OpenCode", bin: "opencode", signIn: "opencode auth login" },
+  { id: "openrouter", name: "OpenRouter", bin: "ori", signIn: "ori login" },
 ];
 
 export const harnessById = (id: string): HarnessInfo | undefined => HARNESSES.find((h) => h.id === id);
+
+export function isHarnessId(id: string | null | undefined): id is HarnessId {
+  return HARNESSES.some((h) => h.id === id);
+}
 
 // Official one-line installers. macOS and Linux share a shell script.
 // Windows is PowerShell, which is what a new terminal opens on.
@@ -36,6 +42,8 @@ export function installCommand(id: HarnessId, os: DesktopOS): string {
       codex: "https://chatgpt.com/codex/install.ps1",
       antigravity: "https://antigravity.google/cli/install.ps1",
       grok: "https://x.ai/cli/install.ps1",
+      opencode: "https://opencode.ai/install.ps1",
+      openrouter: "https://openrouter.ai/labs/ori/install.ps1",
     }[id];
     return `irm ${url} | iex`;
   }
@@ -44,6 +52,8 @@ export function installCommand(id: HarnessId, os: DesktopOS): string {
     codex: "https://chatgpt.com/codex/install.sh",
     antigravity: "https://antigravity.google/cli/install.sh",
     grok: "https://x.ai/cli/install.sh",
+    opencode: "https://opencode.ai/install",
+    openrouter: "https://openrouter.ai/labs/ori/install.sh",
   }[id];
   const shell = id === "codex" ? "sh" : "bash";
   return `curl -fsSL ${url} | ${shell}`;

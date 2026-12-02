@@ -5,7 +5,8 @@ import { Eyebrow } from "@/components/ui";
 import type { UsageKey } from "@/components/usage/UsageSection";
 import { POOL_KEY_REF, userKeyRef } from "@/lib/ai-access";
 import { getCurrentRole, requireUser } from "@/lib/dal";
-import { getKeyInfo } from "@/lib/groq-keys";
+import { getKeyInfo, listSessionKeyInfos } from "@/lib/groq-keys";
+import { LLM_PROVIDERS } from "@/lib/ai-providers";
 import { isOwner } from "@/lib/plans";
 import { createClient } from "@/lib/supabase/server";
 import { usageSummary } from "@/lib/usage-summary";
@@ -29,28 +30,23 @@ export default function SettingsPage() {
 async function SettingsContent() {
   const user = await requireUser();
   const supabase = await createClient();
-  const [role, account, overrides, auth] = await Promise.all([
+  const [role, account, sessionKeys, auth] = await Promise.all([
     getCurrentRole(),
     getKeyInfo(supabase, user.id, null),
-    supabase.from("groq_keys").select("id, session_id, last4, study_sessions(title)").eq("user_id", user.id).not("session_id", "is", null),
+    listSessionKeyInfos(supabase, user.id),
     supabase.auth.getUser(),
   ]);
   const owner = isOwner(role);
   const me = auth.data.user;
 
-  const sessionKeys = ((overrides.data ?? []) as unknown as { id: string; session_id: string; last4: string; study_sessions: { title: string } | null }[]).map(
-    (o) => ({ id: o.id, sessionId: o.session_id, last4: o.last4, title: o.study_sessions?.title ?? "Untitled session" }),
-  );
-
-  // Usage per actual key: the owner runs on the server's pool; everyone else
-  // on the keys saved now.
-  const keyList: Omit<UsageKey, "usage">[] =
-    owner
-      ? [{ keyRef: POOL_KEY_REF, label: "Server keys", sessionId: null }]
-      : [
-          ...(account ? [{ keyRef: userKeyRef(account.id), label: `Your account key …${account.last4}`, sessionId: null }] : []),
-          ...sessionKeys.map((k) => ({ keyRef: userKeyRef(k.id), label: `Session key …${k.last4} · ${k.title}`, sessionId: k.sessionId })),
-        ];
+  // Usage per actual key: personal keys first, plus server pool for the owner.
+  const personalKeys: Omit<UsageKey, "usage">[] = [
+    ...(account ? [{ keyRef: userKeyRef(account.id), label: `${LLM_PROVIDERS[account.provider].name} account key …${account.last4}`, sessionId: null }] : []),
+    ...sessionKeys.map((k) => ({ keyRef: userKeyRef(k.id), label: `${LLM_PROVIDERS[k.provider].name} key …${k.last4} · ${k.title}`, sessionId: k.sessionId })),
+  ];
+  const keyList: Omit<UsageKey, "usage">[] = owner
+    ? [...personalKeys, { keyRef: POOL_KEY_REF, label: "Server keys", sessionId: null }]
+    : personalKeys;
 
   const usage = await usageSummary(supabase, user.id, keyList.map((k) => k.keyRef));
 

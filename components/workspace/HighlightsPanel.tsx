@@ -178,6 +178,20 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
           </button>
           <ExportLinks sessionId={sessionId} />
         </div>
+        {counts.red > 0 && filter !== "red" && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/5 px-2.5 py-1.5 text-xs">
+            <span className="text-ink">
+              <strong>{counts.red}</strong> unresolved {counts.red === 1 ? "confusion" : "confusions"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilter("red")}
+              className="font-medium text-danger underline underline-offset-2 hover:opacity-80"
+            >
+              Clear them →
+            </button>
+          </div>
+        )}
       </div>
 
       {filter === "figures" ? (
@@ -195,7 +209,7 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
           )}
           {shown.map((h, i) =>
             h.kind === "text" ? (
-              <TextCard key={h.id} h={h} i={i} label={docs.length > 1 ? labelOf(h.document_id) : undefined} busy={busy} onJump={onJump} onDelete={onDelete} onUpdate={onUpdate} onSend={onSend} />
+              <TextCard key={h.id} sessionId={sessionId} h={h} i={i} label={docs.length > 1 ? labelOf(h.document_id) : undefined} busy={busy} onJump={onJump} onDelete={onDelete} onUpdate={onUpdate} onSend={onSend} />
             ) : (
               <li key={h.id} className="animate-enter rounded-xl border border-ink bg-panel p-4" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
                 <div className="mb-2 flex items-center gap-2 text-xs">
@@ -266,6 +280,7 @@ function SavedCard({ a, i, onRemove, onCite }: { a: SavedAnswer; i: number; onRe
 }
 
 function TextCard({
+  sessionId,
   h,
   i,
   label,
@@ -275,6 +290,7 @@ function TextCard({
   onUpdate,
   onSend,
 }: {
+  sessionId: string;
   h: Highlight;
   i: number;
   label?: string;
@@ -288,7 +304,37 @@ function TextCard({
   const meta = HIGHLIGHT_COLORS[color];
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState(h.note ?? "");
+  const [queuedReview, setQueuedReview] = useState(false);
+  const [queueing, setQueueing] = useState(false);
   const selection = { text: h.selected_text ?? "", page: h.page_number, documentId: h.document_id };
+
+  async function sendToReview() {
+    if (queueing || queuedReview || !h.selected_text?.trim()) return;
+    setQueueing(true);
+    const { error } = await createClient()
+      .from("review_items")
+      .upsert(
+        {
+          session_id: sessionId,
+          document_id: h.document_id,
+          page_number: h.page_number,
+          source: "highlight",
+          source_key: `def:${h.id}`,
+          prompt: h.selected_text.trim().slice(0, 1200),
+          question: "Explain this definition in your own words.",
+          answer: (h.note?.trim() || h.selected_text.trim()).slice(0, 4000),
+          due_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,source,source_key" },
+      );
+    setQueueing(false);
+    if (error) {
+      toast("Couldn't add to Spaced Review. Try again.", "error");
+      return;
+    }
+    setQueuedReview(true);
+    toast("Added to Spaced Review (due now).");
+  }
 
   return (
     <li className="group animate-enter rounded-xl border border-ink bg-panel p-4 transition duration-200 ease-fluid hover:shadow-hard-sm" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
@@ -357,8 +403,26 @@ function TextCard({
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {color === "red" && (
-          <Chip primary disabled={busy} onClick={() => onSend({ action: "ask", message: "I marked this as confusing. What's going on here?", selection })}>
-            Ask about this
+          <>
+            <Chip primary disabled={busy} onClick={() => onSend({ action: "ask", message: "I marked this as confusing. What's going on here?", selection })}>
+              Ask about this
+            </Chip>
+            <Chip disabled={busy} onClick={() => onSend({ action: "ladder", selection })}>
+              Basics
+            </Chip>
+            <Chip
+              onClick={() => {
+                onUpdate(h, { color: "yellow" });
+                toast("Marked as resolved (moved to Important).");
+              }}
+            >
+              Mark understood
+            </Chip>
+          </>
+        )}
+        {color === "blue" && (
+          <Chip primary disabled={queueing || queuedReview} onClick={() => void sendToReview()}>
+            {queuedReview ? "In Spaced Review" : queueing ? "Adding…" : "+ Spaced Review"}
           </Chip>
         )}
         <Chip disabled={busy} onClick={() => onSend({ action: "context", selection })}>

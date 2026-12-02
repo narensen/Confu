@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Confu's local bridge. Run it on the computer where Claude, Codex,
-// Antigravity or Grok Build is signed in. It listens only on this machine
-// and answers one teaching turn at a time.
+// Antigravity, Grok Build, OpenCode, or OpenRouter (ori) is signed in.
+// It listens only on this machine, answers one teaching turn at a time,
+// and gives every harness native web search / internet access while
+// keeping file edits and shell commands off.
 //
 // The first run asks whether to start the bridge by itself at login. If you
 // say yes it copies itself to ~/.confu, registers with the system (systemd,
@@ -23,11 +25,10 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.CONFU_BRIDGE_PORT) || 17321;
 const MAX_BODY = 400_000;
 const TEACH_MS = 120_000;
-// Once the lesson text stops growing, end the turn. A CLI often keeps
-// "thinking" after it has already printed the answer, and the chat would
-// sit on "Asking…" until the process exits.
-const QUIET_MS = 450;
-const BRIDGE_VERSION = 2;
+// Once the lesson text stops growing, end the turn. Kept long enough that
+// a mid-turn native web search doesn't get cut off while fetching results.
+const QUIET_MS = 4000;
+const BRIDGE_VERSION = 3;
 
 // Only Confu's own pages may use the bridge. Any other site gets 403, so a
 // page you happen to open can't spend your harness. Add more with
@@ -47,6 +48,8 @@ const HARNESSES = [
   { id: "codex", name: "ChatGPT", bin: "codex" },
   { id: "antigravity", name: "Gemini", bin: "agy" },
   { id: "grok", name: "Grok", bin: "grok" },
+  { id: "opencode", name: "OpenCode", bin: "opencode" },
+  { id: "openrouter", name: "OpenRouter", bin: "ori" },
 ];
 
 const home = os.homedir();
@@ -60,6 +63,8 @@ const env = {
     path.join(home, ".grok", "bin"),
     path.join(home, ".claude", "bin"),
     path.join(home, ".codex", "bin"),
+    path.join(home, ".opencode", "bin"),
+    path.join(home, ".ori", "bin"),
     path.join(home, "AppData", "Local", "agy", "bin"),
     path.join(home, "AppData", "Roaming", "npm"),
   ]
@@ -67,7 +72,7 @@ const env = {
     .join(path.delimiter),
 };
 
-// Confu polls /health every few seconds. Asking four CLIs for --version on
+// Confu polls /health every few seconds. Asking CLIs for --version on
 // every poll is slow, so the answer is kept for a short while.
 const versionCache = new Map();
 function versionOf(bin) {
@@ -85,10 +90,28 @@ function readVersion(bin) {
   return line.slice(0, 80) || "installed";
 }
 
+function openrouterWrappedBackend() {
+  if (versionOf("claude")) return "claude";
+  if (versionOf("codex")) return "codex";
+  if (versionOf("opencode")) return "opencode";
+  return null;
+}
+
+function harnessVersion(h) {
+  const v = versionOf(h.bin);
+  if (h.id === "openrouter") {
+    if (v && openrouterWrappedBackend()) return v;
+    if (process.env.OPENROUTER_API_KEY) return "api-key";
+    return null;
+  }
+  return v;
+}
+
 function cleanModel(id) {
   if (typeof id !== "string") return null;
   const s = id.trim();
-  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/.test(s) ? s : null;
+  if (!s || s.includes("..")) return null;
+  return /^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,160}$/.test(s) ? s : null;
 }
 
 function visibleText(raw) {
@@ -207,8 +230,61 @@ async function grokModels() {
   rememberModels("grok", { current: current?.id || null, currentName: current?.name || null, list });
 }
 
+async function opencodeModels() {
+  const text = visibleText(await runCmd("opencode", ["models"], 10000));
+  const seen = new Set();
+  const list = [];
+  for (const line of text.split(/\r?\n/)) {
+    const token = line.trim().split(/\s+/)[0] || "";
+    const id = cleanModel(token);
+    if (!id || !id.includes("/") || seen.has(id)) continue;
+    seen.add(id);
+    const short = id.split("/").slice(1).join("/") || id;
+    list.push({ id, name: `${short} (${id.split("/")[0]})`.slice(0, 80) });
+    if (list.length >= 60) break;
+  }
+  const current = list.find((m) => m.id.startsWith("opencode/")) || list[0] || null;
+  rememberModels("opencode", { current: current?.id || null, currentName: current?.name || null, list });
+}
+
+const DEFAULT_OPENROUTER_MODELS = [
+  { id: "openrouter/auto", name: "Auto Router" },
+  { id: "anthropic/claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+  { id: "openai/gpt-5-mini", name: "GPT-5 Mini" },
+  { id: "google/gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+  { id: "deepseek/deepseek-chat-v3-0324", name: "DeepSeek V3" },
+  { id: "meta-llama/llama-4-maverick", name: "Llama 4 Maverick" },
+];
+
+async function openrouterModels() {
+  const list = [...DEFAULT_OPENROUTER_MODELS];
+  const seen = new Set(list.map((m) => m.id));
+  try {
+    const headers = process.env.OPENROUTER_API_KEY
+      ? { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}` }
+      : {};
+    const res = await fetch("https://openrouter.ai/api/v1/models", {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      for (const m of rows) {
+        const id = cleanModel(m?.id || "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        list.push({ id, name: String(m?.name || id).slice(0, 80) });
+        if (list.length >= 40) break;
+      }
+    }
+  } catch {}
+  const current = list[0] || null;
+  rememberModels("openrouter", { current: current?.id || null, currentName: current?.name || null, list });
+}
+
 async function refreshModels() {
-  for (const load of [claudeModels, codexModels, agyModels, grokModels]) {
+  for (const load of [claudeModels, codexModels, agyModels, grokModels, opencodeModels, openrouterModels]) {
     try {
       await load();
     } catch {}
@@ -217,13 +293,14 @@ async function refreshModels() {
 
 function detected() {
   return HARNESSES.map((h) => {
-    const version = versionOf(h.bin);
+    const version = harnessVersion(h);
     const models = modelCache[h.id] || { current: null, currentName: null, list: [] };
     return {
       id: h.id,
       name: h.name,
       installed: Boolean(version),
       version,
+      internet: true,
       model: models.current,
       modelName: models.currentName,
       models: models.list,
@@ -269,7 +346,7 @@ function brief(body) {
     "You are teaching one student. Follow the teaching brief below.",
     "Reply in markdown with the lesson only.",
     "Teach the requested point now. Do not plan the lesson, do not ask which part to start with, and do not mention these instructions or which model you are.",
-    "Do not edit files, do not run commands, and do not call tools.",
+    "Do not edit files or run shell commands. You have native internet access (web search and web fetch) — use it whenever helpful to look up or verify current facts, papers, or documentation.",
     "",
     "Teaching brief:",
     String(body.system || "").slice(0, 120_000),
@@ -280,8 +357,28 @@ function brief(body) {
   ].join("\n");
 }
 
+function writeOpencodeConfig(dir) {
+  fs.writeFileSync(
+    path.join(dir, "opencode.json"),
+    JSON.stringify(
+      {
+        $schema: "https://opencode.ai/config.json",
+        permission: {
+          "*": "deny",
+          read: "allow",
+          websearch: "allow",
+          webfetch: "allow",
+        },
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 // Each CLI gets the lesson on stdin or in a prompt file, in a throwaway
-// directory, so a coding agent has nothing nearby to edit.
+// directory, with native web search / internet access enabled and file edits
+// or shell commands disabled.
 function teachArgs(id, _effort, model, prompt, promptPath) {
   // Low is the fast setting. Gemini's speed is the model itself
   // (Flash Low, Flash Medium, …), so it is not applied again here.
@@ -289,6 +386,8 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
   // None of these are started in plan mode. Plan mode makes the model
   // outline the lesson and ask which part to start, then wait.
   const chosen = cleanModel(model);
+  const dir = path.dirname(promptPath);
+
   if (id === "claude") {
     return {
       bin: "claude",
@@ -301,10 +400,12 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
         "dontAsk",
         "--permission-prompts",
         "none",
+        // Native internet access only (no Bash, Edit, Write, etc.).
         "--tools",
-        "",
+        "WebSearch,WebFetch",
+        "--allowedTools",
+        "WebSearch,WebFetch",
         "--disable-slash-commands",
-        "--restricted",
         "--output-format",
         "text",
       ],
@@ -315,6 +416,8 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
     return {
       bin: "codex",
       args: [
+        // Native live web_search tool with no per-call approval.
+        "--search",
         "exec",
         ...(chosen ? ["-m", chosen] : []),
         "--ephemeral",
@@ -324,35 +427,67 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
         "-c",
         `model_reasoning_effort="${effort}"`,
         "-o",
-        path.join(path.dirname(promptPath), "answer.md"),
+        path.join(dir, "answer.md"),
       ],
       stdin: true,
     };
   }
   // Do not pass --mode=plan. Antigravity treats that as the /plan slash
   // command, which makes it plan and ask which part to start instead of teaching.
-  // A short prompt fits on the command line, so it never has to open TEACH.md.
-  // A long one stays in the file; skip-permissions keeps that read from waiting
-  // on a yes/no that nobody can answer.
+  // --dangerously-skip-permissions lets native web search run without blocking
+  // on an interactive approval prompt; --sandbox restricts terminal execution.
   if (id === "antigravity") {
     const head = [
       ...(chosen ? ["--model", chosen] : []),
       ...(chosen && /-(low|medium|high)$/.test(chosen) ? [] : ["--effort", effort]),
+      "--mode",
+      "auto",
+      "--dangerously-skip-permissions",
       "--sandbox",
       "--disable-slash-commands",
       "--output-format",
       "text",
     ];
-    const teachNow = "Teach that lesson now, in markdown only. Do not plan. Do not ask which part to start with. Do not use tools or edit files.";
+    const teachNow =
+      "Teach that lesson now, in markdown only. Do not plan, edit files, or run shell commands. You may use web search/fetch when helpful.";
     if (prompt.length <= 60_000) {
       return { bin: "agy", args: [...head, "-p", `${prompt}\n\n${teachNow}`], stdin: false };
     }
     return {
       bin: "agy",
-      args: [...head, "--dangerously-skip-permissions", "-p", `Read TEACH.md. ${teachNow}`],
+      args: [...head, "-p", `Read TEACH.md. ${teachNow}`],
       stdin: false,
     };
   }
+  if (id === "opencode") {
+    writeOpencodeConfig(dir);
+    const teachNow =
+      "Teach that lesson now, in markdown only. Do not plan, edit files, or run shell commands. Use websearch/webfetch when helpful.";
+    const base = ["run", ...(chosen ? ["--model", chosen] : []), "--auto"];
+    if (prompt.length <= 60_000) {
+      return { bin: "opencode", args: [...base, `${prompt}\n\n${teachNow}`], stdin: false };
+    }
+    return {
+      bin: "opencode",
+      args: [...base, "--file", promptPath, `Read the attached TEACH.md file. ${teachNow}`],
+      stdin: false,
+    };
+  }
+  if (id === "openrouter") {
+    const backend = openrouterWrappedBackend();
+    if (backend && versionOf("ori")) {
+      const inner = teachArgs(backend, _effort, null, prompt, promptPath);
+      return {
+        bin: "ori",
+        args: [backend, ...(chosen ? ["--model", chosen] : []), "--", ...inner.args],
+        stdin: inner.stdin,
+      };
+    }
+    return null;
+  }
+  // Grok Build: native web search & fetch are enabled by default; allow
+  // multiple turns so web search + answer completes cleanly, while blocking
+  // shell commands and file edits.
   return {
     bin: "grok",
     args: [
@@ -362,7 +497,10 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
       "--reasoning-effort",
       effort,
       "--max-turns",
-      "1",
+      "6",
+      "--always-approve",
+      "--disallowed-tools",
+      "Bash,Edit,Write",
       "--permission-mode",
       "dontAsk",
       "--no-plan",
@@ -374,11 +512,109 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
   };
 }
 
-function runTeach(id, effort, model, prompt, res) {
+// Direct OpenRouter API streaming with OpenRouter's native web search plugin
+// (used when OPENROUTER_API_KEY is configured in the bridge environment and
+// ori + a wrapped CLI isn't installed).
+async function runOpenRouterDirect(model, body, res) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Install ori (or set OPENROUTER_API_KEY) to use OpenRouter as a local harness.");
+    return;
+  }
+  const chosen = cleanModel(model) || "openrouter/auto";
+  const messages = [
+    {
+      role: "system",
+      content: `${String(body.system || "").slice(0, 120_000)}\n\nReply in markdown with the lesson only. You have native web search results available when needed.`,
+    },
+    ...(Array.isArray(body.history)
+      ? body.history
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+          .map((m) => ({ role: m.role, content: m.content }))
+      : []),
+    { role: "user", content: String(body.instruction || "").slice(0, 40_000) },
+  ];
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), TEACH_MS);
+  res.on("close", () => ac.abort());
+
+  try {
+    const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      signal: ac.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://confu.lol",
+        "X-Title": "Confu",
+      },
+      body: JSON.stringify({
+        model: chosen,
+        messages,
+        stream: true,
+        plugins: [{ id: "web", max_results: 5 }],
+      }),
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      const errText = await upstream.text().catch(() => "");
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end((errText || `OpenRouter returned ${upstream.status}.`).slice(0, 800));
+      return;
+    }
+
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const data = trimmed.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(data);
+          const delta = parsed?.choices?.[0]?.delta?.content;
+          if (delta) res.write(delta);
+        } catch {}
+      }
+    }
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) {
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end((err instanceof Error ? err.message : "OpenRouter failed.").slice(0, 800));
+    } else {
+      res.end();
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function runTeach(id, effort, model, prompt, body, res) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "confu-teach-"));
   const promptPath = path.join(dir, "TEACH.md");
   fs.writeFileSync(promptPath, prompt);
   const spec = teachArgs(id, effort, model, prompt, promptPath);
+  if (!spec) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (id === "openrouter") {
+      void runOpenRouterDirect(model, body, res);
+      return;
+    }
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Harness is not configured.");
+    return;
+  }
   const child = spawn(spec.bin, spec.args, {
     cwd: dir,
     env,
@@ -512,12 +748,12 @@ const server = createServer(async (req, res) => {
       res.end("Unknown harness.");
       return;
     }
-    if (!versionOf(harness.bin)) {
+    if (!harnessVersion(harness)) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end(`${harness.name} is not installed.`);
       return;
     }
-    runTeach(harness.id, effort, body.model, brief(body), res);
+    runTeach(harness.id, effort, body.model, brief(body), body, res);
     return;
   }
   res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -542,7 +778,7 @@ function serve(foreground) {
       .map((h) => `  ${h.name.padEnd(12)} ${h.installed ? h.version : "not installed"}`)
       .join("\n");
     process.stdout.write(
-      `Confu bridge\nListening on http://127.0.0.1:${PORT}\n\n${rows}\n\n${foreground ? "Leave this window open while you study.\n" : ""}`,
+      `Confu bridge v${BRIDGE_VERSION}\nListening on http://127.0.0.1:${PORT}\n\n${rows}\n\n${foreground ? "Leave this window open while you study.\n" : ""}`,
     );
   });
 }
