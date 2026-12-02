@@ -136,14 +136,21 @@ export function buildUserInstruction(input: {
   action: TutorAction;
   message?: string;
   materials: Material[];
-  selection?: { text: string; page: number; label?: string } | null;
+  selection?: { text: string; page: number; label?: string; pages?: number[]; ordered?: boolean } | null;
   topic: PlanTopic | null;
   figure?: { page: number; label?: string; description: string } | null;
 }): string {
   const { action, message, materials, selection, topic, figure } = input;
   const q = message?.trim();
+  const selectionWhere = selection
+    ? selection.pages && selection.pages.length > 1
+      ? cite(materials, selection.label, selection.pages.join(", "))
+      : cite(materials, selection.label, selection.page)
+    : "";
   const passage = selection
-    ? `Highlighted passage (${cite(materials, selection.label, selection.page)}):\n"""\n${selection.text.slice(0, 6000)}\n"""\n\n`
+    ? selection.ordered
+      ? `Selected sentences in the student's chosen order (${selectionWhere}):\n"""\n${selection.text.slice(0, 6000)}\n"""\n\n`
+      : `Highlighted passage (${selectionWhere}):\n"""\n${selection.text.slice(0, 6000)}\n"""\n\n`
     : "";
   const where = topic ? topicWhere(topic, materials) : "";
   const topicName = topic

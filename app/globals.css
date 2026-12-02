@@ -493,6 +493,17 @@ html { scroll-behavior: smooth; }
    every selected word (it looked bold and overlapping). */
 .pdf-page .react-pdf__Page__textContent { mix-blend-mode: multiply; } /* yellow behind the ink, like a real highlighter */
 .pdf-page .react-pdf__Page__textContent ::selection { background: rgba(253, 216, 53, 0.6); color: transparent; }
+.pdf-page:not(.region-mode) .react-pdf__Page__textContent span:not(:empty) {
+  border-radius: 2px;
+  transition: background-color 90ms ease;
+}
+.pdf-page:not(.region-mode) .react-pdf__Page__textContent span:not(:empty):hover {
+  background: rgba(253, 216, 53, 0.22);
+  cursor: pointer;
+}
+[data-ctrl="true"] .pdf-page:not(.region-mode) .react-pdf__Page__textContent span:not(:empty):hover {
+  background: rgba(253, 216, 53, 0.38);
+}
 .pdf-page.region-mode .react-pdf__Page__textContent { pointer-events: none; }
 
 /* Search matches inside the page text layer (multiply keeps the ink crisp);
@@ -508,5 +519,6 @@ html { scroll-behavior: smooth; }
 [data-reader="night"] .pdf-scroll { background: #141413; }
 [data-reader="night"] .pdf-page { filter: invert(0.88) hue-rotate(180deg); box-shadow: none; }
 
-/* Margin notes stay their own colour in night mode (the page is inverted). */
-[data-reader="night"] .pdf-page .pdf-note { filter: invert(0.88) hue-rotate(180deg); }
+/* Margin notes and ordered sentence badges stay their own colour in night mode (the page is inverted). */
+[data-reader="night"] .pdf-page .pdf-note,
+[data-reader="night"] .pdf-page .pdf-pick-badge { filter: invert(0.88) hue-rotate(180deg); }

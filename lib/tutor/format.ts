@@ -18,7 +18,19 @@ export const ACTION_LABELS: Record<TutorAction, string> = {
   pass3_probe: "Probe for weaknesses",
 };
 
-function quote(text: string, max = 600): string {
+function quote(text: string, max = 600, preserveLines = false): string {
+  if (preserveLines) {
+    const lines = text
+      .split(/\n+/)
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    const joined = lines.join("\n");
+    const clipped = joined.length > max ? `${joined.slice(0, max)}…` : joined;
+    return clipped
+      .split("\n")
+      .map((l) => `> ${l}`)
+      .join("\n");
+  }
   const clean = text.replace(/\s+/g, " ").trim();
   const clipped = clean.length > max ? `${clean.slice(0, max)}…` : clean;
   return `> ${clipped}`;
@@ -29,7 +41,7 @@ function quote(text: string, max = 600): string {
 export function displayUserTurn(input: {
   action: TutorAction;
   message?: string;
-  selection?: { text: string; page: number } | null;
+  selection?: { text: string; page: number; pages?: number[]; ordered?: boolean } | null;
   figurePage?: number | null;
   docLabel?: string | null; // "D2" when the session has several PDFs
   topicTitle?: string | null;
@@ -37,8 +49,17 @@ export function displayUserTurn(input: {
 }): string {
   const { action, message, selection, figurePage, docLabel, topicTitle, citeLabels } = input;
   const where = (page: number) => `${docLabel ? `${docLabel} ` : ""}p. ${page}`;
+  const whereSelection = (sel: { page: number; pages?: number[]; ordered?: boolean }) => {
+    const uniquePages = sel.pages?.length ? Array.from(new Set(sel.pages)) : [sel.page];
+    if (uniquePages.length > 1) {
+      return `${docLabel ? `${docLabel} ` : ""}pp. ${uniquePages.join(", ")} (in order)`;
+    }
+    return sel.ordered ? `${where(sel.page)} (in order)` : where(sel.page);
+  };
   const parts: string[] = [];
-  if (selection?.text) parts.push(`${quote(selection.text)}\n> — ${where(selection.page)}`);
+  if (selection?.text) {
+    parts.push(`${quote(selection.text, selection.ordered ? 1400 : 600, Boolean(selection.ordered))}\n> — ${whereSelection(selection)}`);
+  }
   if (action === "figure" && figurePage) parts.push(`📷 Captured region on ${where(figurePage)}`);
 
   const label = ACTION_LABELS[action];

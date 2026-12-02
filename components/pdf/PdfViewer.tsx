@@ -6,6 +6,7 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { COLOR_ORDER, colorOf, HIGHLIGHT_COLORS, type HighlightColor } from "@/lib/highlights";
 import { resolveOutline } from "@/lib/pdf/extract";
+import { extractSentenceAtPoint, mergeRects } from "@/lib/pdf/sentence";
 import { useReadingTime } from "@/lib/reading-time";
 import { FocusSound } from "./FocusSound";
 import { FocusTimer } from "./FocusTimer";
@@ -89,7 +90,15 @@ function usePdfSource(url: string): PdfSource | null {
   return source?.url === url ? source.source : null;
 }
 
-export type TextSelection = { text: string; page: number; rects: Rect[] };
+export type TextSelection = {
+  text: string;
+  page: number;
+  rects: Rect[];
+  /** Distinct page numbers in chosen order when multiple sentences were Ctrl+Clicked. */
+  pages?: number[];
+  /** True when `text` is a numbered multi-sentence selection chosen in custom order. */
+  ordered?: boolean;
+};
 export type RegionCapture = { page: number; rect: Rect; image: string };
 
 type Props = {
@@ -115,8 +124,16 @@ type Props = {
 };
 
 type Popover =
-  | { kind: "text"; selection: TextSelection; x: number; y: number; top: number }
+  | { kind: "text"; selection: TextSelection; x: number; y: number; top: number; fromClick?: boolean; sentenceKey?: string }
   | { kind: "region"; capture: RegionCapture; x: number; y: number; top: number };
+
+type PickedSentence = {
+  id: string;
+  key: string;
+  page: number;
+  text: string;
+  rects: Rect[];
+};
 
 type Draft = { page: number; x0: number; y0: number; x1: number; y1: number };
 
@@ -150,26 +167,6 @@ function hitIn(page: number, text: string, needle: string): Hit | null {
 const MAX_PAGE_WIDTH = 820;
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const MAX_CAPTURE_SIDE = 2000;
-
-// Merge the many small per-span rects of a text selection into line boxes.
-function mergeRects(rects: Rect[]): Rect[] {
-  const sorted = [...rects].sort((a, b) => a.y - b.y || a.x - b.x);
-  const out: Rect[] = [];
-  for (const r of sorted) {
-    const last = out[out.length - 1];
-    if (last && Math.abs(last.y - r.y) < Math.min(last.h, r.h) * 0.5 && r.x <= last.x + last.w + 0.015) {
-      const right = Math.max(last.x + last.w, r.x + r.w);
-      const bottom = Math.max(last.y + last.h, r.y + r.h);
-      last.x = Math.min(last.x, r.x);
-      last.y = Math.min(last.y, r.y);
-      last.w = right - last.x;
-      last.h = bottom - last.y;
-    } else {
-      out.push({ ...r });
-    }
-  }
-  return out;
-}
 
 function normalise(d: Draft): Rect {
   return { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) };
@@ -212,6 +209,15 @@ export default function PdfViewer(props: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [popover, setPopover] = useState<Popover | null>(null);
   const [askText, setAskText] = useState<string | null>(null);
+  const [picked, setPicked] = useState<PickedSentence[]>([]);
+  const [ctrlHeld, setCtrlHeld] = useState(false);
+  const pickSeq = useRef(0);
+  const downRef = useRef<{
+    x: number;
+    y: number;
+    ctrl: boolean;
+    prevPopover: Extract<Popover, { kind: "text" }> | null;
+  } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const pendingJump = useRef<number | null>(initialPage);
   const dpr = typeof window === "undefined" ? 2 : Math.min(3, Math.max(2, window.devicePixelRatio || 1));
@@ -488,39 +494,214 @@ export default function PdfViewer(props: Props) {
     }
   }, [largeText, numPages, onPageChange]);
 
-  // Text selection → action popover.
-  const onMouseUp = useCallback(() => {
-    if (regionMode) return;
-    requestAnimationFrame(() => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !sel.rangeCount) return;
-      const text = sel.toString().replace(/\s+/g, " ").trim();
-      if (text.length < 2) return;
-      const range = sel.getRangeAt(0);
-      const node = range.startContainer;
-      const startEl = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
-      const slot = startEl?.closest<HTMLElement>("[data-slot]");
-      if (!slot) return;
-      const box = slot.getBoundingClientRect();
-      const rects = Array.from(range.getClientRects())
-        .filter((r) => r.width > 1 && r.height > 1 && r.top >= box.top - 2 && r.bottom <= box.bottom + 2)
-        .map((r) => ({
-          x: (r.left - box.left) / box.width,
-          y: (r.top - box.top) / box.height,
-          w: r.width / box.width,
-          h: r.height / box.height,
-        }));
-      const bounds = range.getBoundingClientRect();
-      setAskText(null);
-      setPopover({
-        kind: "text",
-        selection: { text: text.slice(0, 8000), page: Number(slot.dataset.slot), rects: mergeRects(rects) },
-        x: bounds.left + bounds.width / 2,
-        y: bounds.bottom,
-        top: bounds.top,
+  // Track Ctrl/Cmd key state so hovering PDF text shows a crisp pointer affordance.
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") setCtrlHeld(true);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") setCtrlHeld(false);
+    };
+    const onBlur = () => setCtrlHeld(false);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const nextPickId = useCallback(() => {
+    pickSeq.current += 1;
+    return `pick-${pickSeq.current}`;
+  }, []);
+
+  const addSelectionToPicked = useCallback(
+    (selection: TextSelection, sentenceKey?: string) => {
+      const anchor = selection.rects[0];
+      const key =
+        sentenceKey ??
+        `${selection.page}:${anchor ? Math.round(anchor.y * 500) : 0}:${anchor ? Math.round(anchor.x * 500) : 0}:${selection.text.slice(0, 48)}`;
+      setPicked((prev) => {
+        if (prev.some((s) => s.key === key)) return prev;
+        return [...prev, { id: nextPickId(), key, page: selection.page, text: selection.text, rects: selection.rects }];
       });
+    },
+    [nextPickId],
+  );
+
+  const removePicked = useCallback((id: string) => {
+    setPicked((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const movePicked = useCallback((index: number, delta: -1 | 1) => {
+    setPicked((prev) => {
+      const next = index + delta;
+      if (next < 0 || next >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(next, 0, item);
+      return copy;
     });
-  }, [regionMode]);
+  }, []);
+
+  const clearPicked = useCallback(() => setPicked([]), []);
+
+  const pickedByPage = useMemo(() => {
+    const map = new Map<number, Array<{ item: PickedSentence; order: number }>>();
+    picked.forEach((item, idx) => {
+      const list = map.get(item.page) ?? [];
+      list.push({ item, order: idx + 1 });
+      map.set(item.page, list);
+    });
+    return map;
+  }, [picked]);
+
+  // Text selection (drag) + click-on-sentence + Ctrl/Cmd+Click ordered multi-sentence selection.
+  const onMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (regionMode || e.button !== 0) {
+        downRef.current = null;
+        return;
+      }
+      downRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        ctrl: e.ctrlKey || e.metaKey,
+        prevPopover: popover?.kind === "text" ? popover : null,
+      };
+    },
+    [popover, regionMode],
+  );
+
+  const onContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    // On macOS, Ctrl+Click triggers contextmenu; suppress it on PDF text so Ctrl+Click multi-select works smoothly.
+    if (e.ctrlKey && e.button === 0) {
+      const target = e.target as Element | null;
+      if (target?.closest(".react-pdf__Page__textContent")) {
+        e.preventDefault();
+      }
+    }
+  }, []);
+
+  const onMouseUp = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (regionMode || e.button !== 0) return;
+      const down = downRef.current;
+      downRef.current = null;
+      const target = e.target as Element | null;
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      const detail = e.detail;
+      const ctrl = e.ctrlKey || e.metaKey || Boolean(down?.ctrl);
+      const shift = e.shiftKey;
+      const dist = down ? Math.hypot(clientX - down.x, clientY - down.y) : 999;
+
+      requestAnimationFrame(() => {
+        const sel = window.getSelection();
+        const hasDragSelection = Boolean(sel && !sel.isCollapsed && sel.rangeCount);
+
+        // 1. Existing drag-to-highlight (or double-click word selection) takes priority when non-collapsed & not a Ctrl+Click tap.
+        if (hasDragSelection && !(ctrl && dist < 5)) {
+          const text = sel!.toString().replace(/\s+/g, " ").trim();
+          if (text.length < 2) return;
+          const range = sel!.getRangeAt(0);
+          const node = range.startContainer;
+          const startEl = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+          const slot = startEl?.closest<HTMLElement>("[data-slot]");
+          if (!slot) return;
+          const box = slot.getBoundingClientRect();
+          const rects = Array.from(range.getClientRects())
+            .filter((r) => r.width > 1 && r.height > 1 && r.top >= box.top - 2 && r.bottom <= box.bottom + 2)
+            .map((r) => ({
+              x: (r.left - box.left) / box.width,
+              y: (r.top - box.top) / box.height,
+              w: r.width / box.width,
+              h: r.height / box.height,
+            }));
+          const bounds = range.getBoundingClientRect();
+          setAskText(null);
+          setNoteText(null);
+          setPopover({
+            kind: "text",
+            selection: { text: text.slice(0, 8000), page: Number(slot.dataset.slot), rects: mergeRects(rects) },
+            x: bounds.left + bounds.width / 2,
+            y: bounds.bottom,
+            top: bounds.top,
+          });
+          return;
+        }
+
+        // 2. Single click on PDF text: select the clicked sentence (or Ctrl/Cmd+Click to pick multiple in order).
+        if (dist >= 5 || detail > 1 || shift) return;
+        if (!target) return;
+        if (target.closest("a, button, input, textarea, [role='dialog'], .pdf-note, .pdf-pick-badge, .react-pdf__Page__annotationLayer")) return;
+        if (!target.closest(".react-pdf__Page__textContent")) return;
+        const slot = target.closest<HTMLElement>("[data-slot]");
+        if (!slot) return;
+
+        const extracted = extractSentenceAtPoint(slot, clientX, clientY);
+        if (!extracted) return;
+
+        if (ctrl) {
+          window.getSelection()?.removeAllRanges();
+          setPopover(null);
+          setAskText(null);
+          setNoteText(null);
+          const prevPop = down?.prevPopover ?? null;
+          setPicked((prev) => {
+            // If user had just clicked/highlighted a single sentence and now Ctrl+Clicks a second one,
+            // promote the first sentence to #1 automatically.
+            let base = prev;
+            if (base.length === 0 && prevPop) {
+              const a = prevPop.selection.rects[0];
+              const prevKey =
+                prevPop.sentenceKey ??
+                `${prevPop.selection.page}:${a ? Math.round(a.y * 500) : 0}:${a ? Math.round(a.x * 500) : 0}:${prevPop.selection.text.slice(0, 48)}`;
+              if (prevKey !== extracted.key) {
+                base = [
+                  {
+                    id: nextPickId(),
+                    key: prevKey,
+                    page: prevPop.selection.page,
+                    text: prevPop.selection.text,
+                    rects: prevPop.selection.rects,
+                  },
+                ];
+              }
+            }
+            const exists = base.some((s) => s.key === extracted.key);
+            if (exists) return base.filter((s) => s.key !== extracted.key);
+            return [
+              ...base,
+              { id: nextPickId(), key: extracted.key, page: extracted.page, text: extracted.text, rects: extracted.rects },
+            ];
+          });
+          return;
+        }
+
+        // Plain click on the exact sentence whose popover was already open → toggle it closed.
+        if (down?.prevPopover?.fromClick && down.prevPopover.sentenceKey === extracted.key) {
+          return;
+        }
+
+        setAskText(null);
+        setNoteText(null);
+        setPopover({
+          kind: "text",
+          selection: { text: extracted.text, page: extracted.page, rects: extracted.rects },
+          x: extracted.bounds.left + extracted.bounds.width / 2,
+          y: extracted.bounds.bottom,
+          top: extracted.bounds.top,
+          fromClick: true,
+          sentenceKey: extracted.key,
+        });
+      });
+    },
+    [nextPickId, regionMode],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -532,14 +713,18 @@ export default function PdfViewer(props: Props) {
         return;
       }
       if (e.key !== "Escape") return;
-      setPopover(null);
-      setDraft(null);
-      setRegionMode(false);
-      setPanel(null);
+      if (popover || draft || regionMode || panel) {
+        setPopover(null);
+        setDraft(null);
+        setRegionMode(false);
+        setPanel(null);
+      } else if (picked.length > 0) {
+        setPicked([]);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openSearch]);
+  }, [draft, openSearch, panel, picked.length, popover, regionMode]);
 
   // Search: the stored page text when we have it (fast, includes OCR'd
   // pages), otherwise the PDF's own text layer, page by page.
@@ -660,6 +845,34 @@ export default function PdfViewer(props: Props) {
     closePopover();
   }
 
+  function runPicked(action: TutorAction, message?: string) {
+    if (picked.length === 0) return;
+    const first = picked[0];
+    let selection: TextSelection;
+    if (picked.length === 1) {
+      selection = { text: first.text, page: first.page, rects: first.rects };
+    } else {
+      const samePage = picked.every((s) => s.page === first.page);
+      const text = picked
+        .map((s, idx) => (samePage ? `${idx + 1}. ${s.text}` : `${idx + 1}. [p. ${s.page}] ${s.text}`))
+        .join("\n")
+        .slice(0, 8000);
+      const pages = Array.from(new Set(picked.map((s) => s.page)));
+      selection = { text, page: first.page, rects: first.rects, pages, ordered: true };
+    }
+    props.onTextAction(action, selection, message);
+    clearPicked();
+  }
+
+  function highlightAllPicked(color: HighlightColor = "yellow") {
+    if (picked.length === 0) return;
+    for (const s of picked) {
+      props.onSaveHighlight({ text: s.text, page: s.page, rects: s.rects }, color);
+    }
+    track("reader.highlight", { color, count: picked.length });
+    clearPicked();
+  }
+
   function runRegion(message?: string) {
     if (popover?.kind !== "region") return;
     props.onRegion(popover.capture, message);
@@ -672,7 +885,7 @@ export default function PdfViewer(props: Props) {
   const zoomIn = () => zoomTo(ZOOMS[Math.min(ZOOMS.length - 1, zoomIndex + 1)]);
 
   return (
-    <div ref={viewerRef} className="relative flex h-full flex-col bg-viewer" data-reader={theme}>
+    <div ref={viewerRef} className="relative flex h-full flex-col bg-viewer" data-reader={theme} data-ctrl={ctrlHeld ? "true" : undefined}>
       {/* Toolbar (adapts to the panel's own width, not the screen's) */}
       {/* Grouped by job: Navigate · View · Study · Focus. Study tools carry
           their names whenever they're shown; what doesn't fit a narrow viewer
@@ -817,7 +1030,7 @@ export default function PdfViewer(props: Props) {
           </MoreMenu>
         </div>
         <div className="min-w-0 flex-1" />
-        <span className="hidden truncate px-2 text-xs text-muted @7xl:inline">Select text to ask about it</span>
+        <span className="hidden truncate px-2 text-xs text-muted @7xl:inline">Click a sentence · Ctrl+Click to pick in order</span>
         {props.onCheckPage && numPages > 0 && (
           <button
             type="button"
@@ -859,7 +1072,7 @@ export default function PdfViewer(props: Props) {
 
       {numPages > 0 && (
         <OnceTip id="pdf" className="border-b border-ink/20">
-          Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in large text.
+          Click any sentence to ask about it, or Ctrl+Click sentences in any order to ask across them. Drag to highlight custom phrases.
         </OnceTip>
       )}
 
@@ -889,7 +1102,14 @@ export default function PdfViewer(props: Props) {
             onClose={() => setPanel(null)}
           />
         )}
-      <div ref={scrollRef} onScroll={onScroll} onMouseUp={onMouseUp} className="pdf-scroll relative min-h-0 flex-1 overflow-auto">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onMouseDown={onMouseDown}
+        onMouseUp={onMouseUp}
+        onContextMenu={onContextMenu}
+        className="pdf-scroll relative min-h-0 flex-1 overflow-auto"
+      >
         {largeText && (
           <article className="mx-auto w-full max-w-2xl px-5 py-8">
             <div className="flex items-center justify-between gap-3">
@@ -972,6 +1192,9 @@ export default function PdfViewer(props: Props) {
               const n = i + 1;
               const height = Math.round(pageWidth * (aspects[n] ?? baseAspect));
               const pageHighlights = highlightsByPage.get(n) ?? [];
+              const pagePicked = pickedByPage.get(n) ?? [];
+              const clickedRects =
+                popover?.kind === "text" && popover.fromClick && popover.selection.page === n ? popover.selection.rects : null;
               const pageDraft = draft?.page === n ? normalise(draft) : null;
               return (
                 <div
@@ -1018,6 +1241,36 @@ export default function PdfViewer(props: Props) {
                         />
                       )),
                     )}
+                    {clickedRects?.map((r, j) => (
+                      <div
+                        key={`click-sel-${j}`}
+                        className="absolute rounded-[2px] mix-blend-multiply"
+                        style={{
+                          left: `${r.x * 100}%`,
+                          top: `${r.y * 100}%`,
+                          width: `${r.w * 100}%`,
+                          height: `${r.h * 100}%`,
+                          background: "rgba(253, 216, 53, 0.58)",
+                          boxShadow: "inset 0 -1.5px 0 0 rgba(13, 13, 12, 0.45)",
+                        }}
+                      />
+                    ))}
+                    {pagePicked.flatMap(({ item }) =>
+                      item.rects.map((r, j) => (
+                        <div
+                          key={`pick-${item.id}-${j}`}
+                          className="absolute rounded-[2px] mix-blend-multiply"
+                          style={{
+                            left: `${r.x * 100}%`,
+                            top: `${r.y * 100}%`,
+                            width: `${r.w * 100}%`,
+                            height: `${r.h * 100}%`,
+                            background: "rgba(253, 216, 53, 0.64)",
+                            boxShadow: "inset 0 -2px 0 0 rgba(13, 13, 12, 0.6)",
+                          }}
+                        />
+                      )),
+                    )}
                     {pageDraft && (
                       <div
                         className="absolute border-[1.5px] border-ink bg-ink/5 shadow-[0_0_0_9999px_rgba(13,13,12,0.18)]"
@@ -1030,6 +1283,31 @@ export default function PdfViewer(props: Props) {
                       />
                     )}
                   </div>
+
+                  {/* Ordered multi-sentence badges (clickable to unpick) */}
+                  {pagePicked.map(({ item, order }) => {
+                    const anchor = item.rects[0];
+                    if (!anchor) return null;
+                    return (
+                      <button
+                        key={`pick-badge-${item.id}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removePicked(item.id);
+                        }}
+                        title={`Sentence #${order} — click to remove`}
+                        aria-label={`Remove sentence #${order}`}
+                        className="pdf-pick-badge absolute z-[5] flex h-[18px] min-w-[18px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-panel bg-ink px-1 font-mono text-[10px] leading-none font-bold text-brand shadow-[1px_1px_0_0_rgba(13,13,12,0.28)] transition hover:scale-110 hover:bg-danger hover:text-white"
+                        style={{
+                          left: `${Math.max(0.015, anchor.x) * 100}%`,
+                          top: `${Math.max(0.012, anchor.y) * 100}%`,
+                        }}
+                      >
+                        {order}
+                      </button>
+                    );
+                  })}
 
                   {/* Margin notes */}
                   {pageHighlights
@@ -1080,6 +1358,19 @@ export default function PdfViewer(props: Props) {
         </div>
       </div>
         <ReadAloudBar ctl={readAloud} />
+        {picked.length > 0 && (
+          <PickedSentencesBar
+            picked={picked}
+            busy={busy}
+            lift={readAloud.state !== "idle"}
+            onJump={(p) => goPage(p, true)}
+            onMove={movePicked}
+            onRemove={removePicked}
+            onClear={clearPicked}
+            onRun={runPicked}
+            onHighlightAll={() => highlightAllPicked("yellow")}
+          />
+        )}
         {panel === "search" && (
           <SearchPanel
             inputRef={searchInput}
@@ -1134,6 +1425,15 @@ export default function PdfViewer(props: Props) {
                     </button>
                   ))}
                 </span>
+                <PopButton
+                  title="Add to ordered multi-sentence selection (or Ctrl+Click sentences)"
+                  onClick={() => {
+                    addSelectionToPicked(popover.selection, popover.sentenceKey);
+                    closePopover();
+                  }}
+                >
+                  <span className="font-mono text-[11px] font-bold">+{picked.length > 0 ? `#${picked.length + 1}` : "Pick"}</span>
+                </PopButton>
                 {props.onPin && (
                   <PopButton
                     onClick={() => {
@@ -1710,6 +2010,245 @@ function SelectionPopover({
       }
     >
       {children}
+    </div>
+  );
+}
+
+// Floating ordered multi-sentence composer shown when the student Ctrl/Cmd+Clicks sentences.
+function PickedSentencesBar({
+  picked,
+  busy,
+  lift,
+  onJump,
+  onMove,
+  onRemove,
+  onClear,
+  onRun,
+  onHighlightAll,
+}: {
+  picked: PickedSentence[];
+  busy: boolean;
+  lift: boolean;
+  onJump: (page: number) => void;
+  onMove: (index: number, delta: -1 | 1) => void;
+  onRemove: (id: string) => void;
+  onClear: () => void;
+  onRun: (action: TutorAction, message?: string) => void;
+  onHighlightAll: () => void;
+}) {
+  const [question, setQuestion] = useState("");
+  const [collapsed, setCollapsed] = useState(false);
+
+  const count = picked.length;
+  const submitAsk = () => {
+    if (busy) return;
+    const q = question.trim();
+    onRun(
+      "ask",
+      q ||
+        (count > 1
+          ? "Walk through these sentences in this exact order and explain how they connect."
+          : undefined),
+    );
+    setQuestion("");
+  };
+
+  return (
+    <div
+      role="region"
+      aria-label="Picked sentences"
+      className={`animate-pop absolute left-1/2 z-30 w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 rounded-xl border border-ink bg-panel p-2.5 shadow-hard transition-[bottom] ${
+        lift ? "bottom-16" : "bottom-3"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 pb-1.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-ink px-1.5 font-mono text-[11px] font-bold text-brand">
+            {count}
+          </span>
+          <span className="truncate text-xs font-medium text-ink">
+            {count === 1 ? "1 sentence picked" : `${count} sentences picked in order`}
+          </span>
+          <span className="hidden truncate text-[11px] text-muted sm:inline">· Ctrl+Click more in any order</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {count > 1 && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition hover:bg-paper hover:text-ink"
+            >
+              {collapsed ? "Show list" : "Hide list"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClear}
+            title="Clear picked sentences (Esc)"
+            className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition hover:bg-paper hover:text-danger"
+          >
+            Clear
+          </button>
+        </div>
+      </div>
+
+      {!collapsed && (
+        <ol className="mb-2 max-h-32 space-y-1 overflow-y-auto pr-0.5">
+          {picked.map((s, idx) => (
+            <li
+              key={s.id}
+              className="group flex items-center gap-1.5 rounded-lg border border-line bg-paper/70 px-2 py-1 text-xs"
+            >
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-ink font-mono text-[10px] font-bold text-brand">
+                {idx + 1}
+              </span>
+              <button
+                type="button"
+                onClick={() => onJump(s.page)}
+                title={`Jump to page ${s.page}`}
+                className="shrink-0 rounded bg-panel px-1.5 py-0.5 font-mono text-[10px] text-muted transition hover:text-ink"
+              >
+                p. {s.page}
+              </button>
+              <span className="min-w-0 flex-1 truncate text-ink/90" title={s.text}>
+                {s.text}
+              </span>
+              {count > 1 && (
+                <span className="flex shrink-0 items-center gap-0.5 opacity-60 transition group-hover:opacity-100">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => onMove(idx, -1)}
+                    aria-label={`Move sentence #${idx + 1} up`}
+                    title="Move up"
+                    className="flex size-5 items-center justify-center rounded text-[11px] hover:bg-panel disabled:opacity-25"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === count - 1}
+                    onClick={() => onMove(idx, 1)}
+                    aria-label={`Move sentence #${idx + 1} down`}
+                    title="Move down"
+                    className="flex size-5 items-center justify-center rounded text-[11px] hover:bg-panel disabled:opacity-25"
+                  >
+                    ↓
+                  </button>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => onRemove(s.id)}
+                aria-label={`Remove sentence #${idx + 1}`}
+                title="Remove"
+                className="flex size-5 shrink-0 items-center justify-center rounded text-muted transition hover:bg-panel hover:text-danger"
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      <form
+        className="flex items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitAsk();
+        }}
+      >
+        <input
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder={
+            count > 1
+              ? `Ask a question about these ${count} sentences in order…`
+              : "Ask a question, or Ctrl+Click another sentence…"
+          }
+          className="h-8 min-w-0 flex-1 rounded-md border border-ink/30 bg-panel px-2.5 text-sm outline-none transition focus:border-ink"
+        />
+        <button
+          type="submit"
+          disabled={busy}
+          className="h-8 shrink-0 rounded-md bg-ink px-3 text-xs font-medium text-on-ink transition hover:opacity-85 active:scale-95 disabled:opacity-40"
+        >
+          Ask
+        </button>
+      </form>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {count > 1 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              onRun(
+                "ask",
+                "Walk through these sentences in this exact order: explain how each one connects to or builds on the previous one.",
+              );
+              setQuestion("");
+            }}
+            className="rounded-md border border-ink/25 bg-brand-faint px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink disabled:opacity-40"
+          >
+            Connect in order
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onRun("summarize", question.trim() || undefined);
+            setQuestion("");
+          }}
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-paper disabled:opacity-40"
+        >
+          Summarize
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onRun("context", question.trim() || undefined);
+            setQuestion("");
+          }}
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-paper disabled:opacity-40"
+        >
+          Context
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onRun("simplify", question.trim() || undefined);
+            setQuestion("");
+          }}
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-paper disabled:opacity-40"
+        >
+          Simplify
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            onRun("ladder", question.trim() || undefined);
+            setQuestion("");
+          }}
+          className="rounded-md px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-paper disabled:opacity-40"
+        >
+          Basics
+        </button>
+        <span className="mx-0.5 h-3.5 w-px bg-line" />
+        <button
+          type="button"
+          onClick={onHighlightAll}
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-paper"
+          title="Save all picked sentences as yellow highlights"
+        >
+          <span className="size-2.5 rounded-full border border-ink/20" style={{ background: HIGHLIGHT_COLORS.yellow.swatch }} />
+          Highlight all
+        </button>
+      </div>
     </div>
   );
 }

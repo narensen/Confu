@@ -32,7 +32,13 @@ const Body = z.object({
   page: z.number().int().positive().nullable().optional(),
   topicId: z.uuid().nullable().optional(),
   selection: z
-    .object({ text: z.string().min(1).max(8000), page: z.number().int().positive(), documentId: z.uuid() })
+    .object({
+      text: z.string().min(1).max(8000),
+      page: z.number().int().positive(),
+      documentId: z.uuid(),
+      pages: z.array(z.number().int().positive()).max(30).optional(),
+      ordered: z.boolean().optional(),
+    })
     .nullable()
     .optional(),
   highlightId: z.uuid().nullable().optional(),
@@ -112,6 +118,12 @@ export async function POST(request: Request) {
   // Each pass reads different parts of the paper: pass 1 the abstract,
   // introduction and conclusion; later passes the setup plus whatever matches.
   const extraPages: PageRef[] = [];
+  if (sel?.pages?.length) {
+    const otherPages = Array.from(new Set(sel.pages)).filter((p) => p !== sel.page).slice(0, 6);
+    for (const p of otherPages) {
+      extraPages.push({ docId: sel.documentId, page: p, reason: "page of selected sentence", max: 1800 });
+    }
+  }
   if (paper && action.startsWith("pass")) {
     const n = paper.pageCount;
     const pages = action === "pass1_check" ? [1, 2, n - 1, n] : action.startsWith("pass2") ? [1] : [1, 2];

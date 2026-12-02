@@ -101,7 +101,7 @@ export type SendRequest = {
   action: TutorAction;
   topicId?: string;
   message?: string;
-  selection?: { text: string; page: number; documentId: string } | null;
+  selection?: { text: string; page: number; documentId: string; pages?: number[]; ordered?: boolean } | null;
   highlightId?: string | null;
   figure?: { page: number; documentId: string } | null;
   documentIds?: string[];
@@ -793,7 +793,17 @@ export function Workspace({
   const onTextAction = useCallback(
     (action: TutorAction, selection: TextSelection, message?: string) => {
       if (!activeDoc) return;
-      void send({ action, message, selection: { text: selection.text, page: selection.page, documentId: activeDoc.id } });
+      void send({
+        action,
+        message,
+        selection: {
+          text: selection.text,
+          page: selection.page,
+          documentId: activeDoc.id,
+          pages: selection.pages,
+          ordered: selection.ordered,
+        },
+      });
     },
     [activeDoc, send],
   );
@@ -2247,7 +2257,17 @@ export function Workspace({
                     onToggleFocus={toggleFocus}
                     onPageChange={() => {}}
                     onTextAction={(action, selection, message) => {
-                      void send({ action, message, selection: { text: selection.text, page: selection.page, documentId: splitDoc.id } });
+                      void send({
+                        action,
+                        message,
+                        selection: {
+                          text: selection.text,
+                          page: selection.page,
+                          documentId: splitDoc.id,
+                          pages: selection.pages,
+                          ordered: selection.ordered,
+                        },
+                      });
                     }}
                     onSaveHighlight={saveHighlight}
                     onUpdateHighlight={updateHighlight}
