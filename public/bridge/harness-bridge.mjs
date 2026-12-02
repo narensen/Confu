@@ -25,10 +25,11 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.CONFU_BRIDGE_PORT) || 17321;
 const MAX_BODY = 400_000;
 const TEACH_MS = 120_000;
+const INSTALL_MS = 180_000;
 // Once the lesson text stops growing, end the turn. Kept long enough that
 // a mid-turn native web search doesn't get cut off while fetching results.
 const QUIET_MS = 4000;
-const BRIDGE_VERSION = 3;
+const BRIDGE_VERSION = 4;
 
 // Only Confu's own pages may use the bridge. Any other site gets 403, so a
 // page you happen to open can't spend your harness. Add more with
@@ -51,6 +52,19 @@ const HARNESSES = [
   { id: "opencode", name: "OpenCode", bin: "opencode" },
   { id: "openrouter", name: "OpenRouter", bin: "ori" },
 ];
+
+// Hardcoded allowlist of official provider installers used by POST /install.
+// The browser only sends a harness id; URLs and shell commands never come from
+// request payloads.
+const INSTALLERS = {
+  claude: { sh: "https://claude.ai/install.sh", ps1: "https://claude.ai/install.ps1", shell: "bash" },
+  codex: { sh: "https://chatgpt.com/codex/install.sh", ps1: "https://chatgpt.com/codex/install.ps1", shell: "sh" },
+  antigravity: { sh: "https://antigravity.google/cli/install.sh", ps1: "https://antigravity.google/cli/install.ps1", shell: "bash" },
+  grok: { sh: "https://x.ai/cli/install.sh", ps1: "https://x.ai/cli/install.ps1", shell: "bash" },
+  opencode: { sh: "https://opencode.ai/install", ps1: "https://opencode.ai/install.ps1", shell: "bash" },
+  openrouter: { sh: "https://openrouter.ai/labs/ori/install.sh", ps1: "https://openrouter.ai/labs/ori/install.ps1", shell: "bash" },
+};
+const activeInstalls = new Set();
 
 const home = os.homedir();
 const env = {
@@ -283,11 +297,25 @@ async function openrouterModels() {
   rememberModels("openrouter", { current: current?.id || null, currentName: current?.name || null, list });
 }
 
+async function refreshModelsFor(id) {
+  const loaders = {
+    claude: claudeModels,
+    codex: codexModels,
+    antigravity: agyModels,
+    grok: grokModels,
+    opencode: opencodeModels,
+    openrouter: openrouterModels,
+  };
+  const load = loaders[id];
+  if (!load) return;
+  try {
+    await load();
+  } catch {}
+}
+
 async function refreshModels() {
-  for (const load of [claudeModels, codexModels, agyModels, grokModels, opencodeModels, openrouterModels]) {
-    try {
-      await load();
-    } catch {}
+  for (const h of HARNESSES) {
+    await refreshModelsFor(h.id);
   }
 }
 
@@ -705,6 +733,119 @@ function runTeach(id, effort, model, prompt, body, res) {
   child.on("close", (code) => finish(code || 0));
 }
 
+function runInstall(harness, res) {
+  const spec = INSTALLERS[harness.id];
+  if (!spec) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("No official installer is configured for this provider.");
+    return;
+  }
+  if (activeInstalls.has(harness.id)) {
+    res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(`${harness.name} is already installing.`);
+    return;
+  }
+  activeInstalls.add(harness.id);
+
+  res.writeHead(200, {
+    "Content-Type": "application/x-ndjson; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  const sendEvent = (obj) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`);
+  };
+
+  const isWin = os.platform() === "win32";
+  const bin = isWin ? "powershell.exe" : spec.shell;
+  const args = isWin
+    ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `irm ${spec.ps1} | iex`]
+    : ["-c", `curl -fsSL ${spec.sh} | ${spec.shell}`];
+
+  sendEvent({ type: "log", text: `Downloading ${harness.name} installer…` });
+
+  let child;
+  try {
+    child = spawn(bin, args, {
+      cwd: home,
+      env,
+      detached: !isWin,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+  } catch (err) {
+    activeInstalls.delete(harness.id);
+    sendEvent({ type: "done", ok: false, installed: false, version: null, error: err instanceof Error ? err.message : "Failed to start installer." });
+    res.end();
+    return;
+  }
+
+  let settled = false;
+  let lastError = "";
+  const kill = () => {
+    if (child.exitCode !== null || child.signalCode) return;
+    try {
+      if (!isWin) process.kill(-child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
+    } catch {
+      try { child.kill("SIGTERM"); } catch {}
+    }
+  };
+  const timer = setTimeout(() => {
+    lastError = "Installer timed out after 3 minutes.";
+    kill();
+  }, INSTALL_MS);
+  res.on("close", () => {
+    if (!settled) kill();
+  });
+
+  const emitChunk = (chunk, isErr) => {
+    const clean = visibleText(chunk.toString("utf8"));
+    const lines = clean
+      .split(/\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const line of lines) {
+      if (isErr) lastError = line.slice(0, 240);
+      sendEvent({ type: "log", text: line.slice(0, 240) });
+    }
+  };
+  child.stdout.on("data", (chunk) => emitChunk(chunk, false));
+  child.stderr.on("data", (chunk) => emitChunk(chunk, true));
+
+  const finish = async (code) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    activeInstalls.delete(harness.id);
+    // Clear cached version lookup so the freshly installed CLI is detected immediately.
+    versionCache.delete(harness.bin);
+    const version = harnessVersion(harness);
+    const installed = Boolean(version);
+    if (installed) {
+      await refreshModelsFor(harness.id);
+    }
+    const ok = code === 0 && (installed || harness.id === "openrouter");
+    sendEvent({
+      type: "done",
+      ok,
+      installed,
+      version,
+      error: ok
+        ? null
+        : lastError || (code === 0 ? `${harness.name} finished installing, but '${harness.bin}' wasn't found on PATH yet. Restart the bridge or open a new terminal.` : `Installer exited with code ${code}.`),
+    });
+    res.end();
+  };
+
+  child.on("error", (err) => {
+    lastError = err && err.code === "ENOENT" ? `Required tool '${bin}' was not found.` : err.message;
+    void finish(1);
+  });
+  child.on("close", (code) => {
+    void finish(code ?? 1);
+  });
+}
+
 const server = createServer(async (req, res) => {
   cors(req, res);
   const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -730,6 +871,24 @@ const server = createServer(async (req, res) => {
     res.end();
     server.close();
     setTimeout(() => process.exit(0), 50);
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/install") {
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch (err) {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(err instanceof Error ? err.message : "Invalid request");
+      return;
+    }
+    const harness = HARNESSES.find((h) => h.id === body.harness);
+    if (!harness) {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Unknown provider.");
+      return;
+    }
+    runInstall(harness, res);
     return;
   }
   if (req.method === "POST" && url.pathname === "/teach") {

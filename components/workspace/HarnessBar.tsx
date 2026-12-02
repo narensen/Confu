@@ -6,8 +6,20 @@ import { updateApiKeyModel } from "@/app/(app)/settings/actions";
 import { toast } from "@/components/dialogs";
 import { LLM_PROVIDERS, type LlmProviderId } from "@/lib/ai-providers";
 import type { KeyInfo } from "@/lib/groq-keys";
-import { bridgeCommand, detectComputer, harnessById, HARNESSES, installCommand, osLabel, type DesktopOS, type HarnessId } from "@/lib/harnesses";
 import {
+  bridgeCommand,
+  bridgeDownloadUrl,
+  detectComputer,
+  harnessById,
+  HARNESSES,
+  installCommand,
+  installerScript,
+  osLabel,
+  type DesktopOS,
+  type HarnessId,
+} from "@/lib/harnesses";
+import {
+  installHarness,
   loadConsent,
   loadTutorLink,
   probeBridge,
@@ -53,6 +65,10 @@ export function HarnessBar({
   const [down, setDown] = useState(false);
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [installing, setInstalling] = useState<HarnessId | null>(null);
+  const [installLog, setInstallLog] = useState<string>("");
+  const [installError, setInstallError] = useState<{ id: HarnessId; message: string } | null>(null);
+  const [installedSignIn, setInstalledSignIn] = useState<HarnessId | null>(null);
   const [computer, setComputer] = useState<{ os: DesktopOS; mobile: boolean }>({ os: "linux", mobile: false });
   const [consent, setConsent] = useState<LocalConsent>("no");
   const [asking, setAsking] = useState(false);
@@ -244,11 +260,83 @@ export function HarnessBar({
     } catch {}
   }
 
+  function downloadProvider(id: HarnessId) {
+    const info = harnessById(id);
+    if (!info) return;
+    const { filename, content, mime } = installerScript(id, computer.os);
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const how =
+      computer.os === "windows"
+        ? `Double-click ${filename} to install ${info.name}.`
+        : computer.os === "mac"
+          ? `Run ${filename} (or bash ~/Downloads/${filename}) to install ${info.name}.`
+          : `Run bash ~/Downloads/${filename} in Terminal to install ${info.name}.`;
+    toast(`Downloaded ${filename}. ${how}`);
+  }
+
+  async function installProvider(id: HarnessId) {
+    if (installing) return;
+    const info = harnessById(id);
+    if (!info) return;
+    const canBridgeInstall = Boolean(health && (health.bridge ?? 0) >= 4);
+    if (!canBridgeInstall) {
+      downloadProvider(id);
+      return;
+    }
+    setInstalling(id);
+    setInstallLog(`Starting ${info.name} installer…`);
+    setInstallError(null);
+    setInstalledSignIn(null);
+    try {
+      const result = await installHarness(id, (line) => setInstallLog(line));
+      const refreshed = await probeBridge().catch(() => null);
+      if (refreshed) {
+        setHealth(refreshed);
+        setDown(false);
+      }
+      if (result.ok) {
+        setInstalledSignIn(id);
+        toast(`${info.name} installed! Sign in once with "${info.signIn}".`);
+        const row = refreshed?.harnesses.find((h) => h.id === id);
+        if (row?.installed && linkRef.current.id === id) {
+          publish({
+            ...linkRef.current,
+            installed: true,
+            connected: true,
+            model: row.model ?? linkRef.current.model,
+            modelName: row.modelName ?? linkRef.current.modelName,
+          });
+        }
+      } else {
+        const msg = result.error || `Couldn't install ${info.name}.`;
+        setInstallError({ id, message: msg });
+        toast(msg, "error");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Couldn't install ${info.name}.`;
+      setInstallError({ id, message: msg });
+      toast(msg, "error");
+    } finally {
+      setInstalling(null);
+    }
+  }
+
   const selected = link.id === "groq" ? null : harnessById(link.id);
+  const canBridgeInstall = Boolean(health && (health.bridge ?? 0) >= 4);
+  const bridgeNeedsUpdate = Boolean(health && (health.bridge ?? 0) < 4);
   const cloudName = LLM_PROVIDERS[cloudProvider].name;
   const activeButtonLabel = link.id === "groq" ? (cloudProvider === "groq" ? "Confu" : cloudName) : NAMES[link.id];
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const statusOf = (id: HarnessId) => {
+    if (installing === id) return "Installing…";
     if (checking && !health) return "Checking";
     if (!health) return "Bridge off";
     return health.harnesses.find((h) => h.id === id)?.installed ? "Ready" : "Not installed";
@@ -300,7 +388,7 @@ export function HarnessBar({
       )}
 
       {open && (
-        <div role="menu" aria-label="Tutors" className="animate-pop absolute top-full left-0 z-50 mt-2 max-h-[70vh] w-72 origin-top-left overflow-y-auto rounded-2xl border border-ink bg-panel shadow-hard">
+        <div role="menu" aria-label="Tutors" className="animate-pop absolute top-full left-0 z-50 mt-2 max-h-[75vh] w-80 origin-top-left overflow-y-auto rounded-2xl border border-ink bg-panel shadow-hard">
           <div className="border-b border-line px-1.5 py-1.5">
             <div className="flex items-center justify-between px-1.5 py-1">
               <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Cloud LLM</p>
@@ -367,18 +455,99 @@ export function HarnessBar({
           </div>
 
           <div className="py-1">
-            <p className="px-3 py-1 font-mono text-[11px] tracking-widest text-muted uppercase">Local harnesses</p>
+            <div className="flex items-center justify-between px-3 py-1">
+              <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Local harnesses</p>
+              {!computer.mobile && (
+                <span className="text-[10px] text-muted">{canBridgeInstall ? "1-click install" : "Direct download"}</span>
+              )}
+            </div>
             {HARNESSES.map((h) => {
+              const row = health?.harnesses.find((r) => r.id === h.id);
+              const isInstalled = Boolean(row?.installed);
+              const isInstalling = installing === h.id;
               const status = statusOf(h.id);
               const on = link.id === h.id;
               return (
-                <button key={h.id} type="button" role="menuitem" onClick={() => choose(h.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-paper">
-                  <span className="min-w-0 flex-1">{h.name}</span>
-                  <span className={`shrink-0 font-mono text-xs ${status === "Ready" ? "text-ink" : "text-muted"}`}>{status}</span>
-                  <Mark on={on} />
-                </button>
+                <div key={h.id} className="flex items-center gap-1 px-1.5 py-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => choose(h.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm transition hover:bg-paper"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                    <span className={`shrink-0 font-mono text-[11px] ${isInstalled ? "text-ink" : "text-muted"}`}>{status}</span>
+                    <Mark on={on} />
+                  </button>
+                  {!computer.mobile && !isInstalled && (
+                    <button
+                      type="button"
+                      disabled={Boolean(installing)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void installProvider(h.id);
+                      }}
+                      title={
+                        canBridgeInstall
+                          ? `Download and install ${h.name} via the Confu bridge`
+                          : `Download ${h.name} installer for ${osLabel(computer.os)}`
+                      }
+                      aria-label={canBridgeInstall ? `Install ${h.name}` : `Download ${h.name}`}
+                      className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper disabled:pointer-events-none disabled:opacity-40"
+                    >
+                      {isInstalling ? (
+                        <SpinnerIcon />
+                      ) : (
+                        <DownloadIcon />
+                      )}
+                      <span>{isInstalling ? "Installing" : canBridgeInstall ? "Install" : "Download"}</span>
+                    </button>
+                  )}
+                </div>
               );
             })}
+            {installing && (
+              <div className="mx-2.5 mt-1.5 rounded-lg border border-ink/20 bg-paper px-2.5 py-2 text-[11px]">
+                <div className="flex items-center gap-1.5 font-medium text-ink">
+                  <SpinnerIcon />
+                  <span>Installing {harnessById(installing)?.name}…</span>
+                </div>
+                {installLog && <p className="mt-1 truncate font-mono text-[10px] text-muted" title={installLog}>{installLog}</p>}
+              </div>
+            )}
+            {installError && !installing && (
+              <div className="mx-2.5 mt-1.5 rounded-lg border border-danger/40 bg-paper px-2.5 py-2 text-[11px]">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-danger">{installError.message}</p>
+                  <button type="button" onClick={() => setInstallError(null)} aria-label="Dismiss error" className="text-muted hover:text-ink">
+                    ✕
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadProvider(installError.id)}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-0.5 text-[11px] font-medium text-ink hover:border-ink"
+                >
+                  <DownloadIcon />
+                  Download installer script instead
+                </button>
+              </div>
+            )}
+            {installedSignIn && !installing && (
+              <div className="mx-2.5 mt-1.5 space-y-1.5 rounded-lg border border-ink/30 bg-brand-faint px-2.5 py-2 text-[11px] text-ink">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-medium">{harnessById(installedSignIn)?.name} installed! Sign in once in a terminal:</p>
+                  <button type="button" onClick={() => setInstalledSignIn(null)} aria-label="Dismiss notice" className="text-muted hover:text-ink">
+                    ✕
+                  </button>
+                </div>
+                <Command
+                  text={harnessById(installedSignIn)?.signIn ?? ""}
+                  copied={copied === `signin-${installedSignIn}`}
+                  onCopy={() => void copy(harnessById(installedSignIn)?.signIn ?? "", `signin-${installedSignIn}`)}
+                />
+              </div>
+            )}
           </div>
 
           {selected && (health?.harnesses.find((row) => row.id === link.id)?.models.length ?? 0) > 0 && (
@@ -413,15 +582,78 @@ export function HarnessBar({
                   . Say yes when it asks to start at login, and Confu finds it by itself from then on.
                 </p>
                 <Command text={bridgeCommand(computer.os, origin)} copied={copied === "bridge"} onCopy={() => void copy(bridgeCommand(computer.os, origin), "bridge")} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={bridgeDownloadUrl(origin)}
+                    download="confu-bridge.mjs"
+                    className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
+                  >
+                    <DownloadIcon />
+                    Download bridge
+                  </a>
+                  {selected && (
+                    <button
+                      type="button"
+                      onClick={() => downloadProvider(selected.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
+                    >
+                      <DownloadIcon />
+                      Download {selected.name}
+                    </button>
+                  )}
+                </div>
                 {down && <p>The browser blocked it, or it isn&apos;t running. Allow loopback access if asked.</p>}
               </>
+            )}
+            {!computer.mobile && bridgeNeedsUpdate && (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-line bg-paper px-2 py-1.5 text-[11px]">
+                <span>Update bridge to v4 for 1-click installs.</span>
+                <a
+                  href={bridgeDownloadUrl(origin)}
+                  download="confu-bridge.mjs"
+                  className="inline-flex shrink-0 items-center gap-1 font-medium text-ink underline underline-offset-2"
+                >
+                  <DownloadIcon />
+                  Download
+                </a>
+              </div>
             )}
             {!computer.mobile && selected && health && !link.installed && (
               <>
                 <p>
-                  {selected.name} isn&apos;t installed. Run this, then run <code className="font-mono">{selected.signIn}</code> once to sign in.
+                  {selected.name} isn&apos;t installed. Install it directly, or run the command below and then{" "}
+                  <code className="font-mono">{selected.signIn}</code> once to sign in.
                   {selected.id === "openrouter" ? " (Or set OPENROUTER_API_KEY in the bridge environment.)" : ""}
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canBridgeInstall && (
+                    <button
+                      type="button"
+                      disabled={Boolean(installing)}
+                      onClick={() => void installProvider(selected.id)}
+                      className="inline-flex items-center gap-1 rounded-md border border-ink bg-ink px-2.5 py-1 text-[11px] font-medium text-on-ink transition hover:opacity-85 disabled:opacity-40"
+                    >
+                      {installing === selected.id ? <SpinnerIcon /> : <DownloadIcon />}
+                      {installing === selected.id ? `Installing ${selected.name}…` : `Install ${selected.name}`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => downloadProvider(selected.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-ink/25 bg-panel px-2 py-1 text-[11px] font-medium text-ink transition hover:border-ink hover:bg-paper"
+                  >
+                    <DownloadIcon />
+                    Download script
+                  </button>
+                  <a
+                    href={selected.downloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-auto text-[11px] underline underline-offset-2 hover:text-ink"
+                  >
+                    Official page ↗
+                  </a>
+                </div>
                 <Command
                   text={installCommand(selected.id, computer.os)}
                   copied={copied === "install"}
@@ -472,5 +704,23 @@ function Command({ text, copied, onCopy }: { text: string; copied: boolean; onCo
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 21h14" />
+    </svg>
+  );
+}
+
+function SpinnerIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden className="animate-spin">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
   );
 }

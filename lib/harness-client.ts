@@ -97,6 +97,71 @@ export async function probeBridge(): Promise<BridgeHealth | null> {
   return (await res.json()) as BridgeHealth;
 }
 
+export type InstallResult = {
+  ok: boolean;
+  installed: boolean;
+  version: string | null;
+  error: string | null;
+};
+
+export async function installHarness(
+  id: HarnessId,
+  onLog?: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<InstallResult> {
+  const res = await fetch(`${BRIDGE_ORIGIN}/install`, {
+    ...loopback,
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ harness: id }),
+  });
+  if (!res.ok || !res.body) {
+    const msg = (await res.text().catch(() => "")) || `Bridge returned ${res.status}.`;
+    return { ok: false, installed: false, version: null, error: msg.trim() };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let finalResult: InstallResult | null = null;
+  const consumeLine = (raw: string) => {
+    const line = raw.trim();
+    if (!line) return;
+    try {
+      const evt = JSON.parse(line) as
+        | { type: "log"; text?: string }
+        | { type: "done"; ok?: boolean; installed?: boolean; version?: string | null; error?: string | null };
+      if (evt.type === "log" && evt.text) onLog?.(evt.text);
+      else if (evt.type === "done") {
+        finalResult = {
+          ok: Boolean(evt.ok),
+          installed: Boolean(evt.installed),
+          version: evt.version ?? null,
+          error: evt.error ?? null,
+        };
+      }
+    } catch {
+      onLog?.(line);
+    }
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl = buf.indexOf("\n");
+    while (nl !== -1) {
+      consumeLine(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+      nl = buf.indexOf("\n");
+    }
+  }
+  buf += decoder.decode();
+  if (buf.trim()) consumeLine(buf);
+
+  return finalResult ?? { ok: false, installed: false, version: null, error: "Install stream ended unexpectedly." };
+}
+
 export async function teachWithHarness(
   link: TutorLink,
   lesson: { system: string; history: { role: string; content: string }[]; instruction: string },
