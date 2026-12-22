@@ -95,7 +95,7 @@ const PATHS: Record<IconName, ReactNode> = {
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">
       {PATHS[name]}
     </svg>
   );
@@ -263,8 +263,8 @@ export function ToolHeader({
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-ink pr-2 pl-4">
       <Icon name={section.id} size={16} />
-      <p className="font-medium">{section.label}</p>
-      {section.badge && <span className="rounded border border-line px-1.5 py-px font-mono text-xs text-muted">{section.badge}</span>}
+      <p className="shrink-0 whitespace-nowrap font-medium">{section.label}</p>
+      {section.badge && <span className="shrink-0 whitespace-nowrap rounded border border-line px-1.5 py-px font-mono text-xs text-muted">{section.badge}</span>}
       <p className="hidden min-w-0 truncate text-xs text-muted @[26rem]:block">{section.hint}</p>
       <div className="flex-1" />
       {onPin && (

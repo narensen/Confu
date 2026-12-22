@@ -515,7 +515,8 @@ export function Workspace({
       const now = new Date().toISOString();
       const userId = `local-u-${Date.now()}`;
       const replyId = `local-a-${Date.now()}`;
-      const where = req.selection ?? req.figure ?? (activeDoc ? { page, documentId: activeDoc.id } : null);
+      const safePage = activeDoc?.hasPdf && page > 0 ? page : null;
+      const where = req.selection ?? req.figure ?? (activeDoc ? { page: safePage, documentId: activeDoc.id } : null);
       const citing = multi ? citeIds : [];
       const content = displayUserTurn({
         action: req.action,
@@ -554,7 +555,7 @@ export function Workspace({
               documentId: activeDoc?.id ?? null,
               action: req.action,
               message: req.message,
-              page: activeDoc ? page : null,
+              page: safePage,
               topicId: topic?.id ?? null,
               selection: req.selection ?? null,
               highlightId: req.highlightId ?? null,
@@ -593,7 +594,7 @@ export function Workspace({
               display: prep.display,
               reply: answer,
               documentId: where?.documentId ?? null,
-              page: where?.page ?? null,
+              page: where?.page && where.page > 0 ? where.page : null,
               topicId: topic?.id ?? null,
               highlightId: req.highlightId ?? null,
               citeMode: prep.citeMode,
@@ -617,7 +618,7 @@ export function Workspace({
             documentId: activeDoc?.id ?? null,
             action: req.action,
             message: req.message,
-            page: activeDoc ? page : null,
+            page: safePage,
             topicId: topic?.id ?? null,
             selection: req.selection ?? null,
             highlightId: req.highlightId ?? null,

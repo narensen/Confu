@@ -85,14 +85,55 @@ export function saveTutorLink(link: Pick<TutorLink, "id" | "effort" | "model">) 
   }
 }
 
-// A hosted page calling 127.0.0.1 needs this so Chrome treats it as loopback
-// and asks once for permission, instead of blocking it as mixed content.
-const loopback = { targetAddressSpace: "loopback" } as RequestInit;
+// A hosted page calling 127.0.0.1 needs targetAddressSpace so Chrome treats it
+// as loopback and prompts once instead of blocking as mixed content. Older
+// Chromium builds used "local" before the spec renamed it to "loopback" and
+// throw a TypeError on unknown enum values — fall back cleanly across all browsers.
+let preferredSpace: "loopback" | "local" | null = "loopback";
+
+async function loopbackFetch(url: string, init: RequestInit): Promise<Response> {
+  const attempts: ("loopback" | "local" | null)[] =
+    preferredSpace === "loopback" ? ["loopback", "local", null] : preferredSpace === "local" ? ["local", null] : [null];
+  let lastErr: unknown;
+  for (const space of attempts) {
+    try {
+      const opts = space ? ({ ...init, targetAddressSpace: space } as RequestInit) : init;
+      const res = await fetch(url, opts);
+      preferredSpace = space;
+      return res;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : "";
+      if (space && /targetAddressSpace|IPAddressSpace|enum value/i.test(msg)) continue;
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+export type BridgeProbeResult =
+  | { ok: true; health: BridgeHealth }
+  | { ok: false; status?: number; message?: string };
+
+export async function probeBridgeStatus(): Promise<BridgeProbeResult> {
+  const res = await loopbackFetch(`${BRIDGE_ORIGIN}/health`, { cache: "no-store" });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")).trim();
+    return {
+      ok: false,
+      status: res.status,
+      message:
+        res.status === 403
+          ? "The running bridge rejected this site origin. Re-run the bridge command below to update it."
+          : text || `Bridge returned HTTP ${res.status}.`,
+    };
+  }
+  return { ok: true, health: (await res.json()) as BridgeHealth };
+}
 
 export async function probeBridge(): Promise<BridgeHealth | null> {
-  const res = await fetch(`${BRIDGE_ORIGIN}/health`, { ...loopback, cache: "no-store" });
-  if (!res.ok) return null;
-  return (await res.json()) as BridgeHealth;
+  const res = await probeBridgeStatus();
+  return res.ok ? res.health : null;
 }
 
 export async function teachWithHarness(
@@ -102,14 +143,17 @@ export async function teachWithHarness(
   signal?: AbortSignal,
 ): Promise<string> {
   if (link.id === "groq") throw new Error("Pick a harness first.");
-  const res = await fetch(`${BRIDGE_ORIGIN}/teach`, {
-    ...loopback,
+  const res = await loopbackFetch(`${BRIDGE_ORIGIN}/teach`, {
     signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ harness: link.id, effort: link.effort, model: link.model, ...lesson }),
   });
-  if (!res.ok || !res.body) throw new Error((await res.text()) || "The harness didn't answer.");
+  if (!res.ok || !res.body) {
+    const text = (await res.text().catch(() => "")).trim();
+    if (res.status === 403) throw new Error("The bridge rejected this site origin. Re-run the bridge setup command from Tutors to update it.");
+    throw new Error(text || "The harness didn't answer.");
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let answer = "";

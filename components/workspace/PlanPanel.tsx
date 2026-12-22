@@ -434,7 +434,7 @@ function SmallButton({ primary, children, ...rest }: { primary?: boolean } & Rea
   return (
     <button
       type="button"
-      className={`rounded-md border border-ink px-2.5 py-1 text-xs font-medium transition duration-200 ease-fluid hover:-translate-y-px hover:shadow-hard-sm active:translate-y-0 active:shadow-none disabled:pointer-events-none disabled:opacity-40 ${
+      className={`whitespace-nowrap rounded-md border border-ink px-2.5 py-1 text-xs font-medium transition duration-200 ease-fluid hover:-translate-y-px hover:shadow-hard-sm active:translate-y-0 active:shadow-none disabled:pointer-events-none disabled:opacity-40 ${
         primary ? "bg-ink text-on-ink" : "bg-panel"
       }`}
       {...rest}

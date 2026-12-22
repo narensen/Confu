@@ -162,7 +162,7 @@ export function ChatPanel({
           <button
             type="button"
             onClick={onOpenPaper ?? onOpenPlan}
-            className="shrink-0 rounded-md border border-ink/25 bg-panel px-2 py-0.5 font-mono text-[11px] text-ink transition hover:border-ink"
+            className="shrink-0 whitespace-nowrap rounded-md border border-ink/25 bg-panel px-2 py-0.5 font-mono text-[11px] text-ink transition hover:border-ink"
             title="Open Paper X-Ray: brief, figures, equations, notation & notes"
           >
             {paperFocus.hasXray ? "X-Ray" : STATUS_LABEL[paperFocus.status]} →
@@ -821,7 +821,7 @@ function PaperEmptyState({
         <span>
           Hover <span className="font-mono text-ink">[14]</span>, <span className="font-mono text-ink">Fig. 2</span> or <span className="font-mono text-ink">Eq. (3)</span> in the PDF to peek &amp; pin.
         </span>
-        <button type="button" onClick={onOpenXRay} className="font-medium text-ink underline underline-offset-4 hover:opacity-70">
+        <button type="button" onClick={onOpenXRay} className="whitespace-nowrap font-medium text-ink underline underline-offset-4 hover:opacity-70">
           Open X-Ray →
         </button>
       </div>

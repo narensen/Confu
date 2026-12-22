@@ -221,7 +221,7 @@ function SinglePaperView({
                 </a>
               )}
             </div>
-            <h3 className="mt-1.5 line-clamp-2 font-serif text-lg leading-snug">{doc.title}</h3>
+            <h3 className="mt-1.5 line-clamp-2 font-serif text-lg leading-snug" title={doc.title}>{doc.title}</h3>
             {byline && <p className="mt-0.5 truncate text-xs text-muted">{byline}</p>}
           </div>
           <button
@@ -239,7 +239,7 @@ function SinglePaperView({
         <div role="tablist" className="mt-3.5 grid grid-cols-3 gap-1 rounded-lg border border-ink/25 bg-paper p-0.5 text-xs">
           {(
             [
-              ["brief", "X-Ray Brief", null],
+              ["brief", "X-Ray", null],
               ["elements", "Elements", elementCount || null],
               ["notation", "Notation", notationCount || null],
             ] as const
@@ -252,7 +252,7 @@ function SinglePaperView({
                 type="button"
                 aria-selected={on}
                 onClick={() => setTab(id)}
-                className={`flex items-center justify-center gap-1 rounded-md px-2 py-1.5 font-medium transition ${
+                className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition ${
                   on ? "bg-ink text-on-ink" : "text-muted hover:text-ink"
                 }`}
               >
@@ -1081,7 +1081,7 @@ function PaperListView(props: Props & { active?: SessionDoc }) {
                         <span className={`block truncate text-sm ${selected ? "font-medium" : ""}`}>{d.title}</span>
                         <span className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
                           <span>{meta}</span>
-                          {hasXray && <span className="rounded bg-brand-soft px-1 font-mono text-[10px] text-ink">X-Ray</span>}
+                          {hasXray && <span className="shrink-0 whitespace-nowrap rounded bg-brand-soft px-1 font-mono text-[10px] text-ink">X-Ray</span>}
                         </span>
                       </span>
                     </button>

@@ -91,7 +91,7 @@ export async function signup(_: AuthState, formData: FormData): Promise<AuthStat
   // emails exist) but sends nothing: the user comes back with no identities.
   if (data.user && data.user.identities?.length === 0) {
     return {
-      error: "There's already an account with this email. Sign in instead, or reset your password if you've forgotten it.",
+      error: "There's already an account with this email. Sign in with Google or your password instead, or reset your password if you've forgotten it.",
       action: "signin",
       values,
       email: parsed.data.email,

@@ -23,11 +23,10 @@ import { fileURLToPath } from "node:url";
 const PORT = Number(process.env.CONFU_BRIDGE_PORT) || 17321;
 const MAX_BODY = 400_000;
 const TEACH_MS = 120_000;
-// Once the lesson text stops growing, end the turn. A CLI often keeps
-// "thinking" after it has already printed the answer, and the chat would
-// sit on "Asking…" until the process exits.
-const QUIET_MS = 450;
-const BRIDGE_VERSION = 2;
+// Once the lesson text stops growing, end the turn. Kept long enough that
+// normal streaming pauses or reasoning between paragraphs never get cut off.
+const QUIET_MS = 4000;
+const BRIDGE_VERSION = 3;
 
 // Only Confu's own pages may use the bridge. Any other site gets 403, so a
 // page you happen to open can't spend your harness. Add more with
@@ -39,7 +38,11 @@ const EXTRA_ORIGINS = (process.env.CONFU_ORIGINS || "")
 function allowedOrigin(origin) {
   if (!origin) return true;
   if (EXTRA_ORIGINS.includes(origin)) return true;
-  return /^https:\/\/([a-z0-9-]+\.)*confu\.lol$/i.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  return (
+    /^https:\/\/([a-z0-9-]+\.)*confu\.(lol|ai)$/i.test(origin) ||
+    /^https:\/\/confu[a-z0-9-]*\.vercel\.app$/i.test(origin) ||
+    /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)
+  );
 }
 
 const HARNESSES = [
@@ -78,8 +81,16 @@ function versionOf(bin) {
   return version;
 }
 
+const IS_WIN = os.platform() === "win32";
+function spawnBin(bin, args, opts) {
+  return spawn(bin, args, { ...opts, ...(IS_WIN ? { shell: true } : {}) });
+}
+function spawnBinSync(bin, args, opts) {
+  return spawnSync(bin, args, { ...opts, ...(IS_WIN ? { shell: true } : {}) });
+}
+
 function readVersion(bin) {
-  const run = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 8000, env, windowsHide: true });
+  const run = spawnBinSync(bin, ["--version"], { encoding: "utf8", timeout: 8000, env, windowsHide: true });
   if (run.error) return null;
   const line = `${run.stdout || run.stderr || ""}`.trim().split(/\r?\n/).find(Boolean) || "";
   return line.slice(0, 80) || "installed";
@@ -109,7 +120,7 @@ function runCmd(bin, args, ms) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(bin, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawnBin(bin, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch {
       resolve("");
       return;
@@ -238,6 +249,7 @@ function cors(req, res) {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Private-Network", "true");
+  res.setHeader("Access-Control-Max-Age", "600");
 }
 
 function readBody(req) {
@@ -269,7 +281,7 @@ function brief(body) {
     "You are teaching one student. Follow the teaching brief below.",
     "Reply in markdown with the lesson only.",
     "Teach the requested point now. Do not plan the lesson, do not ask which part to start with, and do not mention these instructions or which model you are.",
-    "Do not edit files, do not run commands, and do not call tools.",
+    "Do not edit files or run shell commands.",
     "",
     "Teaching brief:",
     String(body.system || "").slice(0, 120_000),
@@ -299,12 +311,9 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
         effort,
         "--permission-mode",
         "dontAsk",
-        "--permission-prompts",
-        "none",
         "--tools",
         "",
         "--disable-slash-commands",
-        "--restricted",
         "--output-format",
         "text",
       ],
@@ -338,18 +347,20 @@ function teachArgs(id, _effort, model, prompt, promptPath) {
     const head = [
       ...(chosen ? ["--model", chosen] : []),
       ...(chosen && /-(low|medium|high)$/.test(chosen) ? [] : ["--effort", effort]),
+      "--mode",
+      "auto",
       "--sandbox",
       "--disable-slash-commands",
       "--output-format",
       "text",
     ];
-    const teachNow = "Teach that lesson now, in markdown only. Do not plan. Do not ask which part to start with. Do not use tools or edit files.";
-    if (prompt.length <= 60_000) {
+    const teachNow = "Teach that lesson now, in markdown only. Do not plan, edit files, or run shell commands.";
+    if (prompt.length <= 24_000) {
       return { bin: "agy", args: [...head, "-p", `${prompt}\n\n${teachNow}`], stdin: false };
     }
     return {
       bin: "agy",
-      args: [...head, "--dangerously-skip-permissions", "-p", `Read TEACH.md. ${teachNow}`],
+      args: [...head, "--dangerously-skip-permissions", "-p", `Read TEACH.md first, then teach that lesson in markdown only. Do not plan, edit files, or run shell commands.`],
       stdin: false,
     };
   }
@@ -379,10 +390,10 @@ function runTeach(id, effort, model, prompt, res) {
   const promptPath = path.join(dir, "TEACH.md");
   fs.writeFileSync(promptPath, prompt);
   const spec = teachArgs(id, effort, model, prompt, promptPath);
-  const child = spawn(spec.bin, spec.args, {
+  const child = spawnBin(spec.bin, spec.args, {
     cwd: dir,
     env,
-    detached: true,
+    detached: !IS_WIN,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -428,7 +439,9 @@ function runTeach(id, effort, model, prompt, res) {
     fs.rmSync(dir, { recursive: true, force: true });
   };
   const timer = setTimeout(kill, TEACH_MS);
-  res.on("close", kill);
+  res.on("close", () => {
+    if (!settled) kill();
+  });
   child.stderr.on("data", (chunk) => {
     stderr = (stderr + chunk.toString("utf8")).slice(-4000);
   });
@@ -438,9 +451,9 @@ function runTeach(id, effort, model, prompt, res) {
     if (settled || !chunk.length) return;
     raw += chunk.toString("utf8");
     const next = visibleText(raw);
-    // Spinner and cursor noise are not more lesson. Don't let them keep the
-    // turn open after the answer has stopped.
-    if (next === shown) return;
+    // Do not open HTTP 200 on leading whitespace/spinner noise alone: if the
+    // CLI exits non-zero right after, we want to surface stderr as HTTP 502.
+    if (next === shown || !next.trim()) return;
     const grew = next.replace(/\s+/g, " ").trim() !== shown.replace(/\s+/g, " ").trim();
     const delta = next.slice(shown.length);
     shown = next;
@@ -650,7 +663,7 @@ async function installAutostart() {
   }
 
   // Linux and other Unix: a systemd user service, or the desktop's autostart.
-  const q = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  const q = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%")}"`;
   writeFile(
     SYSTEMD_UNIT,
     `[Unit]

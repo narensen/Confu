@@ -325,6 +325,44 @@ function computeTableRect(lines: Line[], captionIdx: number, captionEndIdx: numb
   return computeFigureRect(lines, captionIdx, captionEndIdx);
 }
 
+// Split bibliography text on real sentence boundaries, ignoring author initials
+// ("A. Vaswani", "J.-P. Morgan") and common academic abbreviations ("et al.",
+// "Proc.", "vol.", "pp.", "vs.", "e.g.").
+const ABBREV_TAIL = /(?:^|[\s,(\-])(?:[A-Z]|et al|Jr|Sr|Dr|Prof|Inc|Ltd|Vol|No|pp|Proc|Conf|Trans|Int|Symp|Univ|Dept|Tech|Rep|vs|e\.g|i\.e|al)\.$/i;
+
+function splitRefSentences(text: string): string[] {
+  const surnameFirst = /^[A-Z][a-zA-Z\-']+,\s+[A-Z]\./.test(text);
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length - 2; i++) {
+    const ch = text[i];
+    if (
+      (ch === "." || ch === "?" || ch === "!") &&
+      text[i + 1] === " " &&
+      (/[A-Z0-9"“]/.test(text[i + 2]) || /^(?:arXiv|doi|https?:)/i.test(text.slice(i + 2, i + 10)))
+    ) {
+      const piece = text.slice(start, i + 1).trim();
+      if (ch === "." && ABBREV_TAIL.test(piece)) {
+        // Exception: "Shao, Z., ..., and Guo, D. Title of the paper..." where a
+        // Surname-first author list ends with an initial right before the title.
+        const nextChunk = text.slice(i + 2, i + 36);
+        const looksLikeLastAuthorInitial =
+          surnameFirst &&
+          out.length === 0 &&
+          /[A-Za-z\-']+,\s*(?:[A-Z]\.\s*){1,3}$/.test(piece) &&
+          !/^(?:[A-Z][a-zA-Z\-']+(?:,|\.)|[A-Z]\.|and\s|&\s)/.test(nextChunk);
+        if (!looksLikeLastAuthorInitial) continue;
+      }
+      const clean = piece.replace(/\.$/, "").trim();
+      if (clean) out.push(clean);
+      start = i + 2;
+    }
+  }
+  const rest = text.slice(start).replace(/\.$/, "").trim();
+  if (rest) out.push(rest);
+  return out;
+}
+
 // Parse a single bibliography entry string into structured display metadata.
 function parseRefEntry(raw: string, num: string | null, page: number): PaperRef {
   const cleaned = raw.replace(/\s+/g, " ").trim();
@@ -334,22 +372,23 @@ function parseRefEntry(raw: string, num: string | null, page: number): PaperRef 
   const yearMatches = [...body.matchAll(/\b((?:19|20)\d{2})[a-z]?\b/g)];
   const year = yearMatches[0]?.[1] ?? null;
 
-  // Heuristic author / title split across APA, IEEE, NeurIPS, ACL formats:
+  // Heuristic author / title split across APA, IEEE, NeurIPS, ICML, ICLR, ACL, Nature formats:
   let authors = "";
   let title = "";
-  const quoted = body.match(/[“"]([^”"]{10,240})[”"]/);
-  if (quoted) {
+  const quoted = body.match(/[“"]([^”"]{8,260})[”"]/);
+  if (quoted && (quoted.index ?? 0) > 2) {
     title = quoted[1].replace(/[.,]+$/, "").trim();
     authors = body.slice(0, quoted.index).replace(/[,.\s]+$/, "").trim();
   } else {
-    // Try splitting after "(YYYY)." or "YYYY."
-    const yearBreak = body.match(/^(.{4,160}?)\s*\(?((?:19|20)\d{2})[a-z]?\)?[.,]\s+([^.?!]{8,240})/);
+    // Try splitting after "(YYYY)." or "YYYY." (APA / NeurIPS / ICML / ACL), allowing long author lists.
+    const yearBreak = body.match(/^(.{3,420}?)\s*\(((?:19|20)\d{2})[a-z]?\)[.,]?\s+(.+)$/) ??
+      body.match(/^(.{3,300}?)[.,]\s+((?:19|20)\d{2})[a-z]?[.,]\s+(.+)$/);
     if (yearBreak) {
-      authors = yearBreak[1].replace(/[.,\s]+$/, "").trim();
-      title = yearBreak[3].trim();
+      authors = yearBreak[1].replace(/[,.\s]+$/, "").trim();
+      const afterYear = splitRefSentences(yearBreak[3].trim());
+      title = (afterYear[0] ?? yearBreak[3]).slice(0, 240).trim();
     } else {
-      // Split by periods: usually `Authors. Title. Venue, Year.`
-      const segs = body.split(/\.\s+(?=[A-Z0-9])/).map((s) => s.trim()).filter(Boolean);
+      const segs = splitRefSentences(body);
       if (segs.length >= 2) {
         authors = segs[0];
         title = segs[1];
@@ -358,6 +397,7 @@ function parseRefEntry(raw: string, num: string | null, page: number): PaperRef 
       }
     }
   }
+  title = title.replace(/^["“”'\s]+|["“”'\s.,]+$/g, "").trim();
 
   // First surname for author-year matching.
   const firstAuthor = authors.split(/,| and | & /i)[0]?.trim() ?? "";
@@ -625,15 +665,18 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
           }
         }
 
-        // Fallback section heading detection
+        // Fallback section heading detection (skip once inside References, and avoid table rows)
         if (l.text.length <= 78 && l.y > 0.05 && l.y < 0.93) {
           if (REF_HEADING.test(l.text) && p >= 2) {
             if (!index.sections.some((s) => /^references$/i.test(s.title))) {
               index.sections.push({ title: "References", page: p, level: 0 });
             }
-          } else {
+          } else if (!index.sections.some((s) => /^references$/i.test(s.title))) {
             const sm = l.text.match(SEC_HEADING);
-            if (sm && (l.fontSize >= bodySize * 1.05 || /^\d+(\.\d+)?$/.test(sm[1]))) {
+            const secMajor = sm ? Number(sm[1].split(".")[0]) : NaN;
+            const plausibleNum = sm && (Number.isNaN(secMajor) || (secMajor >= 1 && secMajor <= 20));
+            const looksLikeData = sm && /\d+\.\d+/.test(sm[2]);
+            if (sm && plausibleNum && !looksLikeData && l.fontSize >= bodySize * 0.98 && (l.fontSize >= bodySize * 1.04 || /^\d+(?:\.\d+)?$/.test(sm[1]))) {
               const title = `${sm[1]} ${sm[2].trim()}`;
               const level = sm[1].includes(".") ? 1 : 0;
               if (!index.sections.some((s) => s.title === title) && index.sections.length < 40) {

@@ -10,7 +10,7 @@ function Line({ w = "100%", tone = "bg-line" }: { w?: string; tone?: string }) {
 function Chip({ children, dark, dashed }: { children: ReactNode; dark?: boolean; dashed?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center rounded border px-1.5 py-px font-mono text-[10px] ${
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1.5 py-px font-mono text-[10px] ${
         dark ? "border-ink bg-ink text-on-ink" : dashed ? "border-dashed border-ink/50" : "border-ink/40"
       }`}
     >

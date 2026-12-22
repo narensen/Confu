@@ -301,7 +301,7 @@ export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose
           type="button"
           onClick={() => onPaper(active.id)}
           title="Open Paper X-Ray: brief, notation, figures & notes"
-          className="hidden shrink-0 items-center gap-1.5 border-l border-ink bg-brand px-3 text-xs font-medium transition duration-200 hover:bg-brand sm:flex"
+          className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap border-l border-ink bg-brand px-3 text-xs font-medium transition duration-200 hover:bg-brand sm:flex"
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
             <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h7M9 17h5" />

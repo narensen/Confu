@@ -5,41 +5,53 @@ import { MODELS, modelBudget, parseJsonObject, type Groq } from "@/lib/groq";
 import type { PaperXRay } from "@/lib/paper";
 import type { OutlineItem } from "@/lib/types";
 
+const clipped = (max: number) =>
+  z.preprocess((v) => (typeof v === "string" ? v.trim().slice(0, max) : ""), z.string()).catch("");
+
+const loosePage = z.preprocess((v) => {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.max(1, Math.round(v));
+  if (typeof v === "string") {
+    const m = v.match(/\d+/);
+    if (m) return Math.max(1, Number(m[0]));
+  }
+  return null;
+}, z.number().int().min(1).nullable().catch(null));
+
 const XRaySchema = z.object({
-  tldr: z.string().max(600).catch(""),
-  problem: z.string().max(400).catch(""),
-  method: z.string().max(500).catch(""),
-  evidence: z.string().max(500).catch(""),
+  tldr: clipped(600),
+  problem: clipped(400),
+  method: clipped(500),
+  evidence: clipped(500),
   sections: z
     .array(
       z.object({
-        title: z.string().max(140),
-        page: z.coerce.number().int().min(1),
-        takeaway: z.string().max(260).catch(""),
+        title: clipped(140),
+        page: loosePage,
+        takeaway: clipped(260),
         role: z.enum(["problem", "method", "results", "discussion", "other"]).catch("other"),
       }),
     )
-    .max(12)
+    .transform((arr) => arr.slice(0, 12))
     .catch([]),
   notation: z
     .array(
       z.object({
-        symbol: z.string().max(80),
-        meaning: z.string().max(240),
-        page: z.coerce.number().int().min(1).nullable().catch(null),
+        symbol: clipped(80),
+        meaning: clipped(240),
+        page: loosePage,
       }),
     )
-    .max(20)
+    .transform((arr) => arr.slice(0, 20))
     .catch([]),
   questions: z
     .array(
       z.object({
-        title: z.string().max(140),
-        detail: z.string().max(320),
-        page: z.coerce.number().int().min(1).nullable().catch(null),
+        title: clipped(140),
+        detail: clipped(320),
+        page: loosePage,
       }),
     )
-    .max(6)
+    .transform((arr) => arr.slice(0, 6))
     .catch([]),
 });
 
@@ -149,7 +161,7 @@ Rules:
     evidence: parsed.evidence.trim(),
     sections: parsed.sections
       .filter((s) => s.title.trim())
-      .map((s) => ({ ...s, title: s.title.trim(), takeaway: s.takeaway.trim(), page: Math.min(pageCount, Math.max(1, s.page)) })),
+      .map((s) => ({ ...s, title: s.title.trim(), takeaway: s.takeaway.trim(), page: Math.min(pageCount, Math.max(1, s.page ?? 1)) })),
     notation: parsed.notation
       .filter((n) => n.symbol.trim() && n.meaning.trim())
       .map((n) => ({

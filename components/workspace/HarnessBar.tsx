@@ -5,7 +5,7 @@ import { bridgeCommand, detectComputer, harnessById, HARNESSES, installCommand, 
 import {
   loadConsent,
   loadTutorLink,
-  probeBridge,
+  probeBridgeStatus,
   saveConsent,
   saveTutorLink,
   storedTutor,
@@ -32,6 +32,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   const [open, setOpen] = useState(false);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [down, setDown] = useState(false);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [computer, setComputer] = useState<{ os: DesktopOS; mobile: boolean }>({ os: "linux", mobile: false });
@@ -124,10 +125,29 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
     const look = async () => {
       let current = linkRef.current;
       try {
-        const found = await probeBridge();
+        const probe = await probeBridgeStatus();
         if (stop || linkRef.current.id !== current.id) return;
         setChecking(false);
+        if (!probe.ok) {
+          setHealth(null);
+          setDown(true);
+          setBridgeError(probe.message ?? null);
+          if (justAllowed.current) {
+            justAllowed.current = false;
+            setOpen(true);
+          }
+          if (current.id === "groq") return;
+          const next = { ...current, connected: false };
+          if (next.connected !== current.connected) {
+            linkRef.current = next;
+            setLink(next);
+            onChangeRef.current(next);
+          }
+          return;
+        }
+        const found = probe.health;
         setDown(false);
+        setBridgeError(null);
         setHealth(found);
         justAllowed.current = false;
         if (consent === "yes" && found) {
@@ -161,6 +181,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         setChecking(false);
         setHealth(null);
         setDown(true);
+        setBridgeError(null);
         if (justAllowed.current) {
           justAllowed.current = false;
           setOpen(true);
@@ -312,7 +333,11 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
                   . Say yes when it asks to start at login, and Confu finds it by itself from then on.
                 </p>
                 <Command text={bridgeCommand(computer.os, origin)} copied={copied === "bridge"} onCopy={() => void copy(bridgeCommand(computer.os, origin), "bridge")} />
-                {down && <p>The browser blocked it, or it isn&apos;t running. Allow loopback access if asked.</p>}
+                {bridgeError ? (
+                  <p className="text-danger">{bridgeError}</p>
+                ) : (
+                  down && <p>The browser blocked it, or it isn&apos;t running. Allow loopback access if asked.</p>
+                )}
               </>
             )}
             {!computer.mobile && selected && health && !link.installed && (
