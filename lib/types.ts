@@ -34,6 +34,8 @@ export type SessionDoc = {
   meta: PaperDocMeta;
 };
 
+import type { PaperXRay } from "@/lib/paper";
+
 export type PaperDocMeta = {
   authors?: string[];
   year?: number | null;
@@ -43,6 +45,8 @@ export type PaperDocMeta = {
   abstract?: string | null;
   // "yes" once found to be a paper, "no" if the databases didn't know it.
   paper_check?: string;
+  // Cached Paper X-Ray brief (TL;DR, reading map, notation glossary, peer-review questions).
+  xray?: PaperXRay | null;
 };
 
 export function docLabel(index: number) {
@@ -138,12 +142,12 @@ export type TutorAction =
   | "quiz"
   | "teach"
   | "diagram"
-  // Paper sessions (three-pass method)
-  | "pass1_check"
-  | "pass2_figures"
-  | "pass2_check"
-  | "pass3_rebuild"
-  | "pass3_probe";
+  // Paper reading actions
+  | "paper_intuition"
+  | "paper_math"
+  | "paper_critique"
+  | "paper_feynman"
+  | "paper_followups";
 
 export const TUTOR_ACTIONS = [
   "chat",
@@ -155,11 +159,11 @@ export const TUTOR_ACTIONS = [
   "quiz",
   "teach",
   "diagram",
-  "pass1_check",
-  "pass2_figures",
-  "pass2_check",
-  "pass3_rebuild",
-  "pass3_probe",
+  "paper_intuition",
+  "paper_math",
+  "paper_critique",
+  "paper_feynman",
+  "paper_followups",
 ] as const satisfies readonly TutorAction[];
 
 export type SessionKind = "study" | "paper" | "exam";

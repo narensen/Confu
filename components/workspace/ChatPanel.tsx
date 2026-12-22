@@ -8,6 +8,7 @@ import { routeOf, track } from "@/lib/telemetry";
 import { ACTION_LABELS } from "@/lib/tutor/format";
 import { oneCiteNote } from "@/lib/tutor/keep-cited";
 import { answerKey } from "@/lib/tutor/saved";
+import { STATUS_LABEL, type PaperStatus } from "@/lib/paper";
 import type { ChatMessage, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan } from "@/lib/types";
 import { Markdown } from "./Markdown";
 import { StartHere } from "./StartHere";
@@ -32,7 +33,7 @@ type Props = {
   citeFiles: CiteFiles | null;
   activeDocId: string | null;
   reading: string | null; // "D1 · p. 2": the page the tutor reads along with
-  paperFocus: { label: string; title: string; done: number; target: number } | null;
+  paperFocus: { label: string; title: string; status: PaperStatus; hasXray: boolean } | null;
   onOpenPaper?: () => void;
   // Answers kept under Highlights (and in the tutor's context all session).
   saved: SavedAnswer[];
@@ -139,9 +140,13 @@ export function ChatPanel({
   } else if (kind === "exam") {
     quicks.push({ id: "practice", label: "Practise questions", hint: "Exam-style questions from your notes", run: onOpenPlan });
   } else if (kind === "paper" && paperFocus) {
-    quicks.push({ id: "passes", label: paperFocus.done >= paperFocus.target ? "Review the passes" : `Pass ${Math.min(3, paperFocus.done + 1)}`, hint: "Read this paper in passes", run: onOpenPaper ?? onOpenPlan });
+    quicks.push({ id: "paper_intuition", label: "Intuition", hint: "Plain-English mental model + toy example", run: () => onSend({ action: "paper_intuition" }) });
+    quicks.push({ id: "paper_math", label: "Decode math", hint: "Symbols, shapes & step-by-step derivation", run: () => onSend({ action: "paper_math" }) });
+    quicks.push({ id: "paper_critique", label: "Reviewer #2", hint: "Probe assumptions, baselines & gaps", run: () => onSend({ action: "paper_critique" }) });
+    quicks.push({ id: "paper_feynman", label: "Test me", hint: "One sharp mechanism question to check understanding", run: () => onSend({ action: "paper_feynman" }) });
+    quicks.push({ id: "paper_followups", label: "Follow-ups", hint: "Find newer papers building on or challenging this", run: () => onSend({ action: "paper_followups" }) });
   }
-  if (reading) {
+  if (reading && kind !== "paper") {
     quicks.push({ id: "explain_page", label: "Explain this page", hint: `What ${reading} says, in plain words`, run: () => onSend({ action: "chat", message: EXPLAIN_PAGE }) });
     if (kind !== "study" || !studyTopic) quicks.push({ id: "summarize_page", label: "Summarize this page", hint: `The main points of ${reading}`, run: () => onSend({ action: "chat", message: SUMMARIZE_PAGE }) });
   }
@@ -149,14 +154,19 @@ export function ChatPanel({
   return (
     <div className="flex h-full min-w-0 flex-col">
       {paperFocus && (
-        <div className="flex shrink-0 items-center gap-3 border-b border-line bg-paper px-5 py-2.5 text-xs">
-          <span className={eyebrowClass}>Reading</span>
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-line bg-paper px-5 py-2.5 text-xs">
+          <span className="shrink-0 rounded bg-ink px-1.5 py-px font-mono text-[11px] font-medium text-on-ink">{paperFocus.label}</span>
           <button onClick={onOpenPaper ?? onOpenPlan} className="min-w-0 flex-1 truncate text-left font-medium hover:underline" title={paperFocus.title}>
-            {paperFocus.label} · {paperFocus.title}
+            {paperFocus.title}
           </button>
-          <span className="shrink-0 font-mono text-muted">
-            {paperFocus.done >= paperFocus.target ? `done (pass ${paperFocus.target})` : `pass ${Math.min(3, paperFocus.done + 1)} of ${paperFocus.target}`}
-          </span>
+          <button
+            type="button"
+            onClick={onOpenPaper ?? onOpenPlan}
+            className="shrink-0 rounded-md border border-ink/25 bg-panel px-2 py-0.5 font-mono text-[11px] text-ink transition hover:border-ink"
+            title="Open Paper X-Ray: brief, figures, equations, notation & notes"
+          >
+            {paperFocus.hasXray ? "X-Ray" : STATUS_LABEL[paperFocus.status]} →
+          </button>
         </div>
       )}
 
@@ -230,7 +240,7 @@ export function ChatPanel({
           <div className="mx-auto w-full max-w-3xl space-y-6 @5xl:max-w-[96rem]">
             {messages.length === 0 &&
               (kind === "paper" ? (
-                <PaperEmptyState onOpenPasses={onOpenPlan} />
+                <PaperEmptyState hasPaper={Boolean(paperFocus)} busy={Boolean(busy)} onOpenXRay={onOpenPaper ?? onOpenPlan} onPick={quick} onSend={onSend} />
               ) : kind === "exam" ? (
                 <ExamEmptyState onOpenPractice={onOpenPlan} />
               ) : (
@@ -242,7 +252,7 @@ export function ChatPanel({
               return m.role === "user" ? (
                 <div key={m.id} className={`flex justify-end pl-8 ${isNew ? "animate-enter" : ""}`}>
                   <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-line bg-paper px-4 py-2.5 text-sm">
-                    {m.action !== "chat" && <p className="mb-1 text-xs font-medium text-muted">{ACTION_LABELS[m.action]}</p>}
+                    {m.action !== "chat" && <p className="mb-1 text-xs font-medium text-muted">{ACTION_LABELS[m.action] ?? "Paper"}</p>}
                     <Markdown content={m.content} onPage={onCite} />
                   </div>
                 </div>
@@ -731,32 +741,90 @@ function Thinking({ label }: { label: string }) {
 }
 
 
-function PaperEmptyState({ onOpenPasses }: { onOpenPasses: () => void }) {
-  const items = [
-    ["Pass 1, bird's-eye view", "Title, abstract, introduction, headings, conclusion. Answer the five Cs and decide if the paper deserves more."],
-    ["Pass 2, the content", "Read it properly but skip the proofs. Scrutinise the figures, then explain the main idea and its evidence."],
-    ["Pass 3, virtual re-implementation", "Rebuild it from its assumptions. The hidden assumptions and gaps you find are your research ideas."],
+function PaperEmptyState({
+  hasPaper,
+  busy,
+  onOpenXRay,
+  onPick,
+  onSend,
+}: {
+  hasPaper: boolean;
+  busy: boolean;
+  onOpenXRay: () => void;
+  onPick: (id: string, run: () => void) => void;
+  onSend: (req: SendRequest) => void;
+}) {
+  if (!hasPaper) {
+    return (
+      <div className="animate-enter py-4">
+        <Eyebrow>Research co-reader</Eyebrow>
+        <h3 className="mt-1 font-serif text-2xl">Think deeply with your papers</h3>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Drop a PDF or paste an arXiv ID on the right to begin. Once a paper is open, hover any citation, figure, or equation to peek &amp; pin it, or select any dense paragraph to decode the intuition and math.
+        </p>
+      </div>
+    );
+  }
+
+  const starters: { id: string; title: string; sub: string; run: () => void }[] = [
+    {
+      id: "paper_intuition",
+      title: "Give me the deep intuition",
+      sub: "The core trick in plain English, a concrete toy example, and what breaks without it",
+      run: () => onSend({ action: "paper_intuition" }),
+    },
+    {
+      id: "paper_math",
+      title: "Decode the math on this page",
+      sub: "Translate every symbol, track shapes, and walk through the equations step by step",
+      run: () => onSend({ action: "paper_math" }),
+    },
+    {
+      id: "paper_critique",
+      title: "Play Reviewer #2",
+      sub: "Surface hidden assumptions, questionable baselines, and missing ablations",
+      run: () => onSend({ action: "paper_critique" }),
+    },
+    {
+      id: "paper_followups",
+      title: "What came after this paper?",
+      sub: "Search live citations to see newer work that improved on or challenged it",
+      run: () => onSend({ action: "paper_followups" }),
+    },
   ];
+
   return (
-    <div className="animate-enter py-4">
-      <Eyebrow>Paper session</Eyebrow>
-      <h3 className="mt-1 font-serif text-2xl">Read papers in three passes</h3>
-      <p className="mt-2 text-sm leading-relaxed text-muted">
-        Each pass goes deeper, and you stop as soon as you have what you need. Most papers only need the first.
-      </p>
-      <ol className="mt-5 space-y-4">
-        {items.map(([title, body], i) => (
-          <li key={title} className="animate-enter flex gap-3 text-sm" style={{ animationDelay: `${100 + i * 80}ms` }}>
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-paper font-mono text-xs">{i + 1}</span>
-            <p className="leading-relaxed text-muted">
-              <span className="font-medium text-ink">{title}.</span> {body}
-            </p>
+    <div className="animate-enter py-2">
+      <Eyebrow>Research co-reader</Eyebrow>
+      <h3 className="mt-1 font-serif text-2xl">Start anywhere</h3>
+      <ul className="mt-4 grid gap-2">
+        {starters.map((s, i) => (
+          <li key={s.id} className="animate-enter" style={{ animationDelay: `${60 + i * 50}ms` }}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onPick(s.id, s.run)}
+              className="group flex w-full items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-left transition duration-200 ease-fluid hover:border-ink hover:shadow-hard-sm disabled:pointer-events-none disabled:opacity-50"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{s.title}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-muted">{s.sub}</span>
+              </span>
+              <span aria-hidden className="shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink">
+                →
+              </span>
+            </button>
           </li>
         ))}
-      </ol>
-      <button onClick={onOpenPasses} className="mt-6 text-sm font-medium underline underline-offset-4 transition hover:opacity-70">
-        Set your research goal and triage your papers →
-      </button>
+      </ul>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>
+          Hover <span className="font-mono text-ink">[14]</span>, <span className="font-mono text-ink">Fig. 2</span> or <span className="font-mono text-ink">Eq. (3)</span> in the PDF to peek &amp; pin.
+        </span>
+        <button type="button" onClick={onOpenXRay} className="font-medium text-ink underline underline-offset-4 hover:opacity-70">
+          Open X-Ray →
+        </button>
+      </div>
     </div>
   );
 }

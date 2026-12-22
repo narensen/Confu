@@ -9,7 +9,7 @@ import { useModal } from "@/components/Modal";
 const OPEN_EVENT = "confu:recommend-papers";
 export const openRecommendPapers = () => window.dispatchEvent(new Event(OPEN_EVENT));
 
-type Item = { paper: PaperMeta; stage: "start" | "core" | "frontier"; pass: 1 | 2 | 3; why: string };
+type Item = { paper: PaperMeta; stage: "start" | "core" | "frontier"; why: string };
 
 const STAGES = [
   { key: "start", title: "Start here", hint: "Foundations and the landmark papers" },
@@ -185,7 +185,6 @@ function RecommendDialog({
                                 >
                                   {it.paper.title}
                                 </a>
-                                <span className="shrink-0 rounded border border-ink/30 px-1.5 py-px font-mono text-xs whitespace-nowrap">pass {it.pass}</span>
                               </span>
                               <span className="mt-0.5 block text-xs text-muted">
                                 {[

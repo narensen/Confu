@@ -6,16 +6,23 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { COLOR_ORDER, colorOf, HIGHLIGHT_COLORS, type HighlightColor } from "@/lib/highlights";
 import { resolveOutline } from "@/lib/pdf/extract";
+import { buildPaperIndex, renderPdfCrop, tagPaperRefsHtml, type PaperCallout, type PaperIndex, type PaperRef, type PaperVisual, type PdfDocProxy } from "@/lib/pdf/paper-index";
+import type { PaperMeta } from "@/lib/pdf/add-paper";
 import { useReadingTime } from "@/lib/reading-time";
 import { FocusSound } from "./FocusSound";
 import { FocusTimer } from "./FocusTimer";
+import { PaperJumpPalette } from "./PaperJumpPalette";
+import { PaperMinimap } from "./PaperMinimap";
+import { PaperXRayPeek, type XRayAnchor } from "./PaperXRayPeek";
 import { ReadAloudBar, useReadAloud } from "./ReadAloud";
 import { ReadingMap } from "./ReadingMap";
+import { StickyPins, type StickyPin } from "./StickyPins";
 import { OnceTip } from "@/components/onboarding/Tips";
+import type { PaperStatus, PaperXRay } from "@/lib/paper";
 import { placePopover } from "@/lib/popover-place";
 import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/telemetry";
-import { setReaderPref, useReaderTheme, type ReaderTheme } from "@/lib/prefs";
+import { setReaderPref, singleKeysOn, useReaderTheme, type ReaderTheme } from "@/lib/prefs";
 import type { Highlight, OutlineItem, Rect, TutorAction } from "@/lib/types";
 
 // Must be set in the same module that renders <Document>/<Page>.
@@ -105,6 +112,15 @@ type Props = {
   onToggleFocus: () => void;
   onPageChange: (page: number) => void;
   onLoaded?: () => void; // the PDF is open (its first page measured)
+  // Paper X-Ray: live inline ref/equation/figure peeks, sticky pins, and research selection actions.
+  isPaper?: boolean;
+  xray?: PaperXRay | null;
+  paperStatus?: PaperStatus;
+  onMarkRead?: () => void;
+  onPaperIndex?: (index: PaperIndex, renderCrop: (page: number, rect: Rect) => Promise<string | null>) => void;
+  externalPin?: { pin: StickyPin; n: number } | null;
+  onAddPaper?: (paper: PaperMeta) => Promise<void>;
+  onAskPaperPrompt?: (message: string, action?: TutorAction, page?: number) => void;
   onTextAction: (action: TutorAction, selection: TextSelection, message?: string) => void;
   onSaveHighlight: (selection: TextSelection, color: HighlightColor, note?: string) => void;
   onPin?: (selection: TextSelection) => void;
@@ -128,6 +144,37 @@ const THEME_NAME: Record<ReaderTheme, string> = { light: "Light", sepia: "Sepia"
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Reflow raw PDF text into readable paragraphs for Clean Reader (`Aa`):
+// joins hyphenated line-wraps and mid-sentence breaks while preserving
+// paragraph boundaries and standalone headings.
+function reflowPdfParagraphs(raw: string): string[] {
+  const cleaned = raw.replace(/\r\n/g, "\n").replace(/([a-z])-\n([a-z])/g, "$1$2");
+  const lines = cleaned.split("\n").map((l) => l.trim());
+  const paras: string[] = [];
+  let buf: string[] = [];
+  const flush = () => {
+    if (!buf.length) return;
+    paras.push(buf.join(" ").replace(/\s{2,}/g, " ").trim());
+    buf = [];
+  };
+  for (const line of lines) {
+    if (!line) {
+      flush();
+      continue;
+    }
+    const looksLikeHeading = line.length <= 72 && /^(?:\d+(?:\.\d+)?\.?\s+[A-Z]|Abstract$|Introduction$|Conclusion|References$)/i.test(line);
+    if (looksLikeHeading) {
+      flush();
+      paras.push(line);
+      continue;
+    }
+    buf.push(line);
+    if (/[.?!:]$/.test(line) && line.length < 52) flush();
+  }
+  flush();
+  return paras.filter(Boolean);
+}
 
 // A page's matches: how many, and a snippet around the first one.
 function hitIn(page: number, text: string, needle: string): Hit | null {
@@ -194,7 +241,7 @@ function cropCanvas(pageEl: HTMLElement, rect: Rect): string | null {
 }
 
 export default function PdfViewer(props: Props) {
-  const { url, documentId, initialPage, goTo, highlights, busy, focusMode, onToggleFocus, onPageChange } = props;
+  const { url, documentId, initialPage, goTo, highlights, busy, focusMode, onToggleFocus, onPageChange, isPaper = false, xray = null, paperStatus, onMarkRead, onPaperIndex, externalPin, onAddPaper, onAskPaperPrompt } = props;
   const source = usePdfSource(url);
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -215,6 +262,45 @@ export default function PdfViewer(props: Props) {
   const pendingJump = useRef<number | null>(initialPage);
   const dpr = typeof window === "undefined" ? 2 : Math.min(3, Math.max(2, window.devicePixelRatio || 1));
   const pdfRef = useRef<PDFDocument | null>(null);
+  // Paper X-Ray: client-side index of figures, tables, equations, callouts & refs.
+  const [paperIndex, setPaperIndex] = useState<PaperIndex | null>(null);
+  const [xrayAnchor, setXrayAnchor] = useState<XRayAnchor | null>(null);
+  const xrayOpenTimer = useRef<number | null>(null);
+  const xrayCloseTimer = useRef<number | null>(null);
+  const [stickyPins, setStickyPins] = useState<StickyPin[]>([]);
+  const [jumpBackStack, setJumpBackStack] = useState<number[]>([]);
+  const [jumpPaletteOpen, setJumpPaletteOpen] = useState(false);
+  const [colFocus, setColFocus] = useState<"full" | "left" | "right">("full");
+  const [cleanSize, setCleanSize] = useState(19);
+  const onPaperIndexRef = useRef(onPaperIndex);
+  useEffect(() => {
+    onPaperIndexRef.current = onPaperIndex;
+  }, [onPaperIndex]);
+  const indexAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => indexAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (xrayOpenTimer.current) window.clearTimeout(xrayOpenTimer.current);
+      if (xrayCloseTimer.current) window.clearTimeout(xrayCloseTimer.current);
+    },
+    [],
+  );
+
+  const addStickyPin = useCallback((pin: StickyPin) => {
+    setStickyPins((list) => [pin, ...list.filter((p) => p.id !== pin.id)].slice(0, 4));
+  }, []);
+
+  // Accept pins triggered from the PaperPanel (Elements tab).
+  const [appliedPinN, setAppliedPinN] = useState(0);
+  if (externalPin && externalPin.n !== appliedPinN) {
+    setAppliedPinN(externalPin.n);
+    setStickyPins((list) => [externalPin.pin, ...list.filter((p) => p.id !== externalPin.pin.id)].slice(0, 4));
+  }
+  const pinnedIds = useMemo(() => new Set(stickyPins.map((p) => p.id)), [stickyPins]);
+  const renderCrop = useCallback(
+    (p: number, rect: Rect) => (pdfRef.current ? renderPdfCrop(pdfRef.current as unknown as PdfDocProxy, p, rect) : Promise.resolve(null)),
+    [],
+  );
   // Large text: the current page as type, for a phone or a tired pair of eyes.
   const largeText = useSyncExternalStore(subscribeLarge, readLarge, () => false);
   const pageRef = useRef(initialPage);
@@ -297,9 +383,14 @@ export default function PdfViewer(props: Props) {
   }, []);
 
   // Large text has no page boxes to scroll, so the page number is state.
+  // `recordBack`: remember where the reader jumped from so "← Back to p. X" appears.
   const goPage = useCallback(
-    (n: number, smooth = false) => {
+    (n: number, smooth = false, recordBack = false) => {
       const page = numPages ? Math.min(Math.max(1, n), numPages) : Math.max(1, n);
+      if (recordBack && Math.abs(page - pageRef.current) > 1) {
+        const from = pageRef.current;
+        setJumpBackStack((s) => (s[s.length - 1] === from ? s : [...s.slice(-9), from]));
+      }
       if (!largeText) {
         scrollToPage(page, smooth);
         return;
@@ -315,6 +406,15 @@ export default function PdfViewer(props: Props) {
     [largeText, numPages, onPageChange, scrollToPage],
   );
 
+  const jumpBack = useCallback(() => {
+    setJumpBackStack((s) => {
+      if (!s.length) return s;
+      const prev = s[s.length - 1];
+      goPage(prev, true, false);
+      return s.slice(0, -1);
+    });
+  }, [goPage]);
+
   // A jump from outside (a citation, a topic) while large text is on.
   const [appliedJump, setAppliedJump] = useState<number | null>(null);
   if (largeText && goTo && goTo.n !== appliedJump) {
@@ -324,11 +424,17 @@ export default function PdfViewer(props: Props) {
     setPageInput(String(page));
   }
 
-  // External jump requests (plan topics, citations, highlights).
+  // External jump requests (plan topics, citations, highlights, Paper X-Ray).
   useEffect(() => {
     if (!goTo || largeText) return;
-    if (numPages) scrollToPage(Math.min(Math.max(1, goTo.page), numPages), true);
-    else pendingJump.current = goTo.page;
+    if (numPages) {
+      const target = Math.min(Math.max(1, goTo.page), numPages);
+      if (Math.abs(target - pageRef.current) > 1) {
+        const from = pageRef.current;
+        setJumpBackStack((s) => (s[s.length - 1] === from ? s : [...s.slice(-9), from]));
+      }
+      scrollToPage(target, true);
+    } else pendingJump.current = goTo.page;
   }, [goTo, largeText, numPages, scrollToPage]);
 
   useEffect(() => {
@@ -399,8 +505,36 @@ export default function PdfViewer(props: Props) {
         if (el) zoomAnchor.current = { slot: i, fx: (root.scrollLeft + cx - el.offsetLeft) / el.offsetWidth, fy: (y - el.offsetTop) / el.offsetHeight, cx, cy };
       }
       setZoom(next);
+      if (next <= 1.15) setColFocus("full");
     },
     [numPages],
+  );
+
+  // 2-column paper focus: snap smoothly to the left column, right column, or full page.
+  const focusColumn = useCallback(
+    (mode: "full" | "left" | "right") => {
+      setColFocus(mode);
+      const root = scrollRef.current;
+      const targetZoom = mode === "full" ? 1 : 1.75;
+      const fx = mode === "left" ? 0.275 : mode === "right" ? 0.725 : 0.5;
+      const slotIdx = Math.max(0, Math.min(numPages - 1, pageRef.current - 1));
+      const el = slotRefs.current[slotIdx];
+      if (!root || !el) {
+        zoomTo(targetZoom);
+        return;
+      }
+      if (zoomNow.current === targetZoom) {
+        const left = Math.max(0, el.offsetLeft + fx * el.offsetWidth - root.clientWidth / 2);
+        root.scrollTo({ left, behavior: "smooth" });
+        return;
+      }
+      const cy = root.clientHeight / 2;
+      const fy = Math.max(0, Math.min(1, (root.scrollTop + cy - el.offsetTop) / Math.max(1, el.offsetHeight)));
+      zoomNow.current = targetZoom;
+      zoomAnchor.current = { slot: slotIdx, fx, fy, cx: root.clientWidth / 2, cy };
+      setZoom(targetZoom);
+    },
+    [numPages, zoomTo],
   );
 
   // Keep the reading position when zooming or resizing.
@@ -467,6 +601,7 @@ export default function PdfViewer(props: Props) {
 
   const onScroll = useCallback(() => {
     setPopover(null);
+    setXrayAnchor(null);
     if (largeText) return;
     const root = scrollRef.current;
     // While the document reloads its pages are unmounted and the scroll resets
@@ -530,15 +665,50 @@ export default function PdfViewer(props: Props) {
         openSearch();
         return;
       }
-      if (e.key !== "Escape") return;
-      setPopover(null);
-      setDraft(null);
-      setRegionMode(false);
-      setPanel(null);
+      // Alt+[ returns to the page you jumped from.
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "[") {
+        e.preventDefault();
+        jumpBack();
+        return;
+      }
+      if (e.key === "Escape") {
+        setPopover(null);
+        setXrayAnchor(null);
+        setJumpPaletteOpen(false);
+        setDraft(null);
+        setRegionMode(false);
+        setPanel(null);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || !singleKeysOn()) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (e.key === "g") {
+        e.preventDefault();
+        setJumpPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === "c") {
+        e.preventDefault();
+        setRegionMode((v) => !v);
+        setPopover(null);
+        return;
+      }
+      if (e.key === "j" || e.key === "k") {
+        const root = scrollRef.current;
+        if (!root) return;
+        e.preventDefault();
+        if (largeText) {
+          goPage(pageRef.current + (e.key === "j" ? 1 : -1), true);
+        } else {
+          root.scrollBy({ top: (e.key === "j" ? 1 : -1) * Math.round(root.clientHeight * 0.55), behavior: "smooth" });
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openSearch]);
+  }, [goPage, jumpBack, largeText, openSearch]);
 
   // Search: the stored page text when we have it (fast, includes OCR'd
   // pages), otherwise the PDF's own text layer, page by page.
@@ -607,34 +777,114 @@ export default function PdfViewer(props: Props) {
     goPage(search.hits[index].page, true);
   }
 
-  // Wrap matches in the text layer so they show on the page. Text from the PDF
-  // is escaped first: react-pdf inserts this string as HTML.
+  // Wrap search matches AND live inline paper references in the text layer.
+  // Text from the PDF is escaped first: react-pdf inserts this string as HTML.
   const activeQuery = panel === "search" && search?.q ? search.q : "";
+  const hasPaperRefs =
+    isPaper &&
+    Boolean(
+      paperIndex &&
+        (paperIndex.figures.size > 0 ||
+          paperIndex.tables.size > 0 ||
+          paperIndex.equations.size > 0 ||
+          paperIndex.callouts.size > 0 ||
+          paperIndex.refs.size > 0 ||
+          paperIndex.authorRefs.size > 0),
+    );
   const textRenderer = useMemo(() => {
-    if (!activeQuery) return undefined;
-    const re = new RegExp(escapeRegExp(activeQuery), "gi");
+    if (!activeQuery && !hasPaperRefs) return undefined;
+    const re = activeQuery ? new RegExp(escapeRegExp(activeQuery), "gi") : null;
     return ({ str }: { str: string }) => {
-      let out = "";
-      let last = 0;
-      for (const m of str.matchAll(re)) {
-        out += `${escapeHtml(str.slice(last, m.index))}<mark class="pdf-hit">${escapeHtml(m[0])}</mark>`;
-        last = (m.index ?? 0) + m[0].length;
+      if (re) {
+        let out = "";
+        let last = 0;
+        for (const m of str.matchAll(re)) {
+          out += `${escapeHtml(str.slice(last, m.index))}<mark class="pdf-hit">${escapeHtml(m[0])}</mark>`;
+          last = (m.index ?? 0) + m[0].length;
+        }
+        return out + escapeHtml(str.slice(last));
       }
-      return out + escapeHtml(str.slice(last));
+      return paperIndex ? tagPaperRefsHtml(str, paperIndex) : escapeHtml(str);
     };
-  }, [activeQuery]);
+  }, [activeQuery, hasPaperRefs, paperIndex]);
   const currentHitPage = activeQuery && search?.hits.length ? search.hits[search.index]?.page : null;
   const totalMatches = search?.hits.reduce((s, h) => s + h.count, 0) ?? 0;
 
+  // Outline: use PDF bookmarks, falling back to Paper X-Ray detected headings.
+  const effectiveOutline = useMemo(() => {
+    if (outline && outline.length > 0) return outline;
+    if (paperIndex && paperIndex.sections.length > 0) return paperIndex.sections;
+    return outline;
+  }, [outline, paperIndex]);
+
   // Contents: the section the reader is in is the last one starting at or before this page.
   const currentSection = useMemo(() => {
-    if (!outline) return -1;
+    if (!effectiveOutline) return -1;
     let idx = -1;
-    outline.forEach((o, i) => {
+    effectiveOutline.forEach((o, i) => {
       if (o.page <= current) idx = i;
     });
     return idx;
-  }, [outline, current]);
+  }, [effectiveOutline, current]);
+  const currentSectionTitle = currentSection >= 0 ? effectiveOutline?.[currentSection]?.title ?? null : null;
+
+  // Resolve a `[data-xray]` span from a pointer event (including LaTeX hyperref
+  // links sitting above `.textLayer` in `.annotationLayer`!).
+  const findXRayEl = useCallback((target: EventTarget | null): { el: HTMLElement; target: string; page: number } | null => {
+    if (!hasPaperRefs || !(target instanceof Element)) return null;
+    const direct = target.closest<HTMLElement>("[data-xray]");
+    if (direct?.dataset.xray) {
+      const slot = direct.closest<HTMLElement>("[data-slot]");
+      return { el: direct, target: direct.dataset.xray, page: Number(slot?.dataset.slot) || pageRef.current };
+    }
+    // Check if pointer is over an internal annotation link overlapping a paper-ref token.
+    const annLink = target.closest<HTMLElement>(".react-pdf__Page__annotations a");
+    if (!annLink) return null;
+    const slot = annLink.closest<HTMLElement>("[data-slot]");
+    if (!slot) return null;
+    const ab = annLink.getBoundingClientRect();
+    for (const refEl of slot.querySelectorAll<HTMLElement>("[data-xray]")) {
+      const rb = refEl.getBoundingClientRect();
+      if (rb.right >= ab.left - 3 && rb.left <= ab.right + 3 && rb.bottom >= ab.top - 3 && rb.top <= ab.bottom + 3 && refEl.dataset.xray) {
+        return { el: refEl, target: refEl.dataset.xray, page: Number(slot.dataset.slot) || pageRef.current };
+      }
+    }
+    return null;
+  }, [hasPaperRefs]);
+
+  const scheduleXRayOpen = useCallback(
+    (hit: { el: HTMLElement; target: string; page: number }, immediate = false) => {
+      if (xrayCloseTimer.current) {
+        window.clearTimeout(xrayCloseTimer.current);
+        xrayCloseTimer.current = null;
+      }
+      if (xrayOpenTimer.current) window.clearTimeout(xrayOpenTimer.current);
+      const show = () => {
+        const box = hit.el.getBoundingClientRect();
+        if (box.width === 0 && box.height === 0) return;
+        setXrayAnchor({ target: hit.target, sourcePage: hit.page, x: box.left + box.width / 2, top: box.top, bottom: box.bottom });
+      };
+      if (immediate) show();
+      else xrayOpenTimer.current = window.setTimeout(show, 180);
+    },
+    [],
+  );
+
+  const scheduleXRayClose = useCallback(() => {
+    if (xrayOpenTimer.current) {
+      window.clearTimeout(xrayOpenTimer.current);
+      xrayOpenTimer.current = null;
+    }
+    if (xrayCloseTimer.current) window.clearTimeout(xrayCloseTimer.current);
+    xrayCloseTimer.current = window.setTimeout(() => setXrayAnchor(null), 220);
+  }, []);
+
+  const cancelXRayClose = useCallback(() => {
+    if (xrayCloseTimer.current) {
+      window.clearTimeout(xrayCloseTimer.current);
+      xrayCloseTimer.current = null;
+    }
+  }, []);
 
   // Region capture ("general highlight") pointer handling.
   const pointFor = (e: React.PointerEvent, slot: HTMLElement) => {
@@ -708,9 +958,32 @@ export default function PdfViewer(props: Props) {
         </div>
         <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
         <div role="group" aria-label="View" className="flex items-center gap-0.5">
-          <ToolButton label={largeText ? "Show the page" : "Large text of this page"} aria-pressed={largeText} onClick={toggleLarge}>
+          <ToolButton label={largeText ? "Show PDF page" : "Clean reflow reader (Aa)"} aria-pressed={largeText} onClick={toggleLarge}>
             <span className="font-serif text-sm leading-none">Aa</span>
           </ToolButton>
+          {isPaper && paperIndex?.twoCol && !largeText && (
+            <div role="radiogroup" aria-label="Column focus" className="hidden items-center rounded-md border border-ink/25 p-0.5 font-mono text-[11px] @xl:flex">
+              {(
+                [
+                  ["left", "L", "Focus left column"],
+                  ["full", "Full", "Full page width"],
+                  ["right", "R", "Focus right column"],
+                ] as const
+              ).map(([mode, lbl, tip]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={colFocus === mode}
+                  title={tip}
+                  onClick={() => focusColumn(mode)}
+                  className={`rounded px-1.5 py-0.5 transition ${colFocus === mode ? "bg-ink text-on-ink" : "text-muted hover:text-ink"}`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
           <span className="hidden items-center gap-0.5 @md:flex">
             <ToolButton label="Zoom out" disabled={zoomIndex <= 0} onClick={zoomOut}>
               −
@@ -816,7 +1089,15 @@ export default function PdfViewer(props: Props) {
           </MoreMenu>
         </div>
         <div className="min-w-0 flex-1" />
-        <span className="hidden truncate px-2 text-xs text-muted @7xl:inline">Select text to ask about it</span>
+        <button
+          type="button"
+          onClick={() => setJumpPaletteOpen((v) => !v)}
+          title="Jump to any section, figure, equation, symbol or reference (g)"
+          className="hidden max-w-60 items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-xs text-muted transition hover:border-line hover:bg-paper hover:text-ink @4xl:inline-flex"
+        >
+          <span className="truncate">{currentSectionTitle ?? (isPaper ? "Jump in paper…" : "Jump…")}</span>
+          <kbd className="shrink-0 rounded border border-ink/20 bg-paper px-1 font-mono text-[10px]">g</kbd>
+        </button>
         <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
         <div role="group" aria-label="Focus" className="flex items-center gap-0.5">
           <FocusSound />
@@ -840,10 +1121,21 @@ export default function PdfViewer(props: Props) {
           </ToolButton>
         </div>
       </div>
+      {/* Razor-thin reading progress strip */}
+      {numPages > 1 && (
+        <div aria-hidden className="h-[2px] w-full shrink-0 bg-line/70">
+          <div
+            className="h-full bg-ink transition-[width] duration-300 ease-fluid"
+            style={{ width: `${Math.min(100, Math.max(0, (current / numPages) * 100))}%` }}
+          />
+        </div>
+      )}
 
       {numPages > 0 && (
         <OnceTip id="pdf" className="border-b border-ink/20">
-          Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in large text.
+          {isPaper
+            ? "Hover citations, figures, or equations to peek & pin them. Press g to jump anywhere, or select any passage to dissect it."
+            : "Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in clean reflow text."}
         </OnceTip>
       )}
 
@@ -864,41 +1156,109 @@ export default function PdfViewer(props: Props) {
         )}
         {panel === "contents" && (
           <ContentsPanel
-            outline={outline}
+            outline={effectiveOutline}
             currentIndex={currentSection}
             onPick={(page) => {
-              goPage(page, true);
+              goPage(page, true, true);
               if ((scrollRef.current?.clientWidth ?? 0) < 760) setPanel(null);
             }}
             onClose={() => setPanel(null)}
           />
         )}
-      <div ref={scrollRef} onScroll={onScroll} onMouseUp={onMouseUp} className="pdf-scroll relative min-h-0 flex-1 overflow-auto">
+        {/* Jump-back breadcrumb after clicking an internal link, citation or figure jump */}
+        {jumpBackStack.length > 0 && (
+          <button
+            type="button"
+            onClick={jumpBack}
+            title="Return to where you jumped from (Alt+[)"
+            className="animate-pop absolute top-3 left-3 z-20 flex items-center gap-1.5 rounded-full border border-ink bg-panel px-3 py-1 text-xs font-medium shadow-hard-sm transition hover:-translate-y-px"
+          >
+            <span aria-hidden>←</span>
+            Back to p. {jumpBackStack[jumpBackStack.length - 1]}
+          </button>
+        )}
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onMouseUp={onMouseUp}
+        onPointerOver={(e) => {
+          if (regionMode || popover) return;
+          const hit = findXRayEl(e.target);
+          if (hit) scheduleXRayOpen(hit);
+        }}
+        onPointerOut={(e) => {
+          if (!hasPaperRefs) return;
+          const hit = findXRayEl(e.target);
+          if (hit) scheduleXRayClose();
+        }}
+        onClick={(e) => {
+          if (regionMode) return;
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) return;
+          const hit = findXRayEl(e.target);
+          if (hit) {
+            // If they clicked a plain text-layer paper-ref (not an annotation link), open peek immediately.
+            if (!(e.target instanceof Element && e.target.closest(".react-pdf__Page__annotations a"))) {
+              e.stopPropagation();
+              scheduleXRayOpen(hit, true);
+            }
+          }
+        }}
+        className="pdf-scroll relative min-h-0 flex-1 overflow-auto"
+      >
         {largeText && (
-          <article className="mx-auto w-full max-w-2xl px-5 py-8">
-            <div className="flex items-center justify-between gap-3">
+          <article data-slot={current} className="mx-auto w-full max-w-[68ch] px-6 py-9">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
               <p className="font-mono text-xs text-muted">
-                Page {current}
-                {numPages ? ` of ${numPages}` : ""}
+                Clean reader · p. {current}
+                {numPages ? ` / ${numPages}` : ""}
               </p>
-              <div className="flex gap-2">
-                <button type="button" disabled={current <= 1} onClick={() => goPage(current - 1)} className="rounded-lg border border-ink px-3 py-1.5 text-sm font-medium disabled:opacity-40">
-                  Previous
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center rounded-md border border-ink/25 bg-panel p-0.5 text-xs">
+                  <button
+                    type="button"
+                    aria-label="Smaller text"
+                    onClick={() => setCleanSize((s) => Math.max(15, s - 2))}
+                    className="rounded px-2 py-0.5 font-serif text-muted hover:bg-paper hover:text-ink"
+                  >
+                    A−
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Larger text"
+                    onClick={() => setCleanSize((s) => Math.min(25, s + 2))}
+                    className="rounded px-2 py-0.5 font-serif text-muted hover:bg-paper hover:text-ink"
+                  >
+                    A+
+                  </button>
+                </div>
+                <button type="button" disabled={current <= 1} onClick={() => goPage(current - 1)} className="rounded-lg border border-ink bg-panel px-3 py-1 text-xs font-medium disabled:opacity-40">
+                  Prev
                 </button>
                 <button
                   type="button"
                   disabled={!numPages || current >= numPages}
                   onClick={() => goPage(current + 1)}
-                  className="rounded-lg border border-ink bg-ink px-3 py-1.5 text-sm font-medium text-on-ink disabled:opacity-40"
+                  className="rounded-lg border border-ink bg-ink px-3 py-1 text-xs font-medium text-on-ink disabled:opacity-40"
                 >
                   Next
                 </button>
               </div>
             </div>
-            <div className="mt-6 font-serif text-lg leading-relaxed whitespace-pre-wrap">
-              {pageCopy?.n === current
-                ? pageCopy.text || "This page has no selectable text. Turn large text off to see the page, or capture a region of it."
-                : "Reading this page…"}
+            <div className="mt-7 space-y-5 font-serif leading-[1.78] text-ink" style={{ fontSize: `${cleanSize}px` }}>
+              {pageCopy?.n === current ? (
+                pageCopy.text ? (
+                  reflowPdfParagraphs(pageCopy.text).map((para, i) => (
+                    <p key={i} className={para.length <= 72 && /^(?:\d+(?:\.\d+)?\.?\s+[A-Z]|Abstract$|Introduction$|Conclusion|References$)/i.test(para) ? "pt-2 font-semibold tracking-tight" : ""}>
+                      {para}
+                    </p>
+                  ))
+                ) : (
+                  <p className="text-sm text-muted">This page has no selectable text. Turn Clean reader off to see the page, or capture a region of it.</p>
+                )
+              ) : (
+                <p className="text-sm text-muted">Reflowing this page…</p>
+              )}
             </div>
           </article>
         )}
@@ -946,8 +1306,20 @@ export default function PdfViewer(props: Props) {
               setPageInput(String(target));
               requestAnimationFrame(() => scrollToPage(target));
               props.onLoaded?.();
+              // Background Paper X-Ray scan: zero-AI indexing of figures, tables, equations & references.
+              if (isPaper) {
+                indexAbortRef.current?.abort();
+                const ac = new AbortController();
+                indexAbortRef.current = ac;
+                const proxy = pdf as unknown as PdfDocProxy;
+                void buildPaperIndex(proxy, ac.signal).then((idx) => {
+                  if (ac.signal.aborted) return;
+                  setPaperIndex(idx);
+                  onPaperIndexRef.current?.(idx, (p, r) => renderPdfCrop(proxy, p, r));
+                });
+              }
             }}
-            onItemClick={({ pageNumber }) => goPage(pageNumber, true)}
+            onItemClick={({ pageNumber }) => goPage(pageNumber, true, true)}
             externalLinkTarget="_blank"
             externalLinkRel="noopener noreferrer"
             className="flex w-max min-w-full flex-col items-center gap-4 px-6 py-6"
@@ -1064,6 +1436,53 @@ export default function PdfViewer(props: Props) {
         </div>
       </div>
         <ReadAloudBar ctl={readAloud} />
+        {!largeText && numPages > 2 && (
+          <PaperMinimap
+            numPages={numPages}
+            current={current}
+            highlights={highlights}
+            paperIndex={paperIndex}
+            onJump={(p) => goPage(p, true, true)}
+          />
+        )}
+        {isPaper && onMarkRead && paperStatus !== "read" && numPages >= 2 && current >= numPages - 1 && (
+          <button
+            type="button"
+            onClick={onMarkRead}
+            className="animate-pop absolute bottom-3 left-3 z-20 flex items-center gap-1.5 rounded-full border border-ink bg-panel px-3 py-1.5 text-xs font-medium shadow-hard-sm transition hover:-translate-y-px hover:bg-brand"
+          >
+            <span aria-hidden>✓</span>
+            Finished paper? Mark read
+          </button>
+        )}
+        <StickyPins
+          pins={stickyPins}
+          busy={busy}
+          onJump={(p) => goPage(p, true, true)}
+          onAsk={(pin) => {
+            if (pin.image) {
+              props.onRegion(
+                { page: pin.page, rect: { x: 0.05, y: 0.05, w: 0.9, h: 0.4 }, image: pin.image },
+                `Explain ${pin.label} on p. ${pin.page}${pin.caption ? ` (${pin.caption.slice(0, 140)})` : ""} clearly and intuitively.`,
+              );
+            }
+          }}
+          onRemove={(id) => setStickyPins((list) => list.filter((p) => p.id !== id))}
+          onClear={() => setStickyPins([])}
+        />
+        {jumpPaletteOpen && (
+          <PaperJumpPalette
+            outline={effectiveOutline}
+            paperIndex={paperIndex}
+            xray={xray}
+            highlights={highlights}
+            currentPage={current}
+            renderCrop={renderCrop}
+            onJump={(p) => goPage(p, true, true)}
+            onPin={addStickyPin}
+            onClose={() => setJumpPaletteOpen(false)}
+          />
+        )}
         {panel === "search" && (
           <SearchPanel
             inputRef={searchInput}
@@ -1078,23 +1497,84 @@ export default function PdfViewer(props: Props) {
         )}
       </div>
 
+      {xrayAnchor && paperIndex && !popover && (
+        <PaperXRayPeek
+          anchor={xrayAnchor}
+          index={paperIndex}
+          renderCrop={renderCrop}
+          hostRef={viewerRef}
+          pinnedIds={pinnedIds}
+          busy={busy}
+          onEnter={cancelXRayClose}
+          onLeave={scheduleXRayClose}
+          onClose={() => setXrayAnchor(null)}
+          onJump={(p) => goPage(p, true, true)}
+          onPin={addStickyPin}
+          onExplainVisual={(item: PaperVisual | PaperCallout, image: string | null) => {
+            if (image && ("kind" in item && (item.kind === "figure" || item.kind === "table"))) {
+              props.onRegion(
+                { page: item.page, rect: item.rect, image },
+                `Walk me through ${item.label} on p. ${item.page}: what it claims, how to read the axes/numbers, and whether the comparison is fair.`,
+              );
+            } else if (onAskPaperPrompt) {
+              const text = "caption" in item ? item.caption : item.snippet;
+              const isEq = "kind" in item && item.kind === "equation";
+              onAskPaperPrompt(
+                isEq
+                  ? `Decode ${item.label} on p. ${item.page}: ${text}`
+                  : `Explain ${item.label} on p. ${item.page} intuitively: ${text}`,
+                isEq ? "paper_math" : "paper_intuition",
+                item.page,
+              );
+            }
+          }}
+          onAskRef={(ref: PaperRef, sourcePage: number) => {
+            onAskPaperPrompt?.(
+              `On p. ${sourcePage}, this paper cites "${ref.title}" (${ref.authors}${ref.year ? `, ${ref.year}` : ""}). Why is it cited here, and how does this paper build on or differ from it?`,
+              "chat",
+              sourcePage,
+            );
+          }}
+          onAddPaper={onAddPaper}
+        />
+      )}
+
       {popover && (
         <SelectionPopover popover={popover} hostRef={viewerRef} onClose={closePopover}>
           {popover.kind === "text" ? (
             askText === null && noteText === null ? (
               <div className="flex flex-wrap items-center gap-0.5">
                 <PopButton primary disabled={busy} onClick={() => setAskText("")}>
-                  Ask a doubt
+                  {isPaper ? "Ask" : "Ask a doubt"}
                 </PopButton>
-                <PopButton disabled={busy} onClick={() => runText("summarize")}>
-                  Summarize
-                </PopButton>
-                <PopButton disabled={busy} onClick={() => runText("context")}>
-                  Context
-                </PopButton>
-                <PopButton disabled={busy} onClick={() => runText("simplify")}>
-                  Simplify
-                </PopButton>
+                {isPaper ? (
+                  <>
+                    <PopButton disabled={busy} onClick={() => runText("paper_intuition")} title="Plain-English mental model + concrete toy example">
+                      Intuition
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("paper_math")} title="Define symbols, shapes & step-by-step derivation">
+                      Math
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("paper_critique")} title="Reviewer #2: hidden assumptions & gaps">
+                      Critique
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("context")}>
+                      Context
+                    </PopButton>
+                  </>
+                ) : (
+                  <>
+                    <PopButton disabled={busy} onClick={() => runText("summarize")}>
+                      Summarize
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("context")}>
+                      Context
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("simplify")}>
+                      Simplify
+                    </PopButton>
+                  </>
+                )}
                 <span className="mx-0.5 h-4 w-px bg-line" />
                 <span className="flex items-center gap-0.5 pl-1" role="group" aria-label="Highlight">
                   {COLOR_ORDER.map((c) => (
@@ -1159,15 +1639,36 @@ export default function PdfViewer(props: Props) {
               {/* Height is reserved up front so the type field is in the first measure, before the preview decodes. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- local data URL preview */}
               <img src={popover.capture.image} alt="Captured region" className="h-28 w-full rounded-md border border-line bg-paper object-contain" />
-              <div className="sticky bottom-0 bg-panel pt-2">
-                <AskInput
-                  placeholder="Ask about this region (optional)…"
-                  value={askText ?? ""}
-                  onChange={setAskText}
-                  disabled={busy}
-                  onSubmit={() => runRegion(askText ?? undefined)}
-                  submitLabel="Explain"
-                />
+              <div className="sticky bottom-0 flex items-center gap-1.5 bg-panel pt-2">
+                <div className="min-w-0 flex-1">
+                  <AskInput
+                    placeholder="Ask about this region (optional)…"
+                    value={askText ?? ""}
+                    onChange={setAskText}
+                    disabled={busy}
+                    onSubmit={() => runRegion(askText ?? undefined)}
+                    submitLabel="Explain"
+                  />
+                </div>
+                <button
+                  type="button"
+                  title="Keep this figure or equation floating while you scroll"
+                  onClick={() => {
+                    const cap = popover.capture;
+                    addStickyPin({
+                      id: `capture:${cap.page}:${Date.now()}`,
+                      label: `Clip · p. ${cap.page}`,
+                      page: cap.page,
+                      image: cap.image,
+                    });
+                    track("paper.pin_capture");
+                    setRegionMode(false);
+                    closePopover();
+                  }}
+                  className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-ink bg-panel px-2.5 text-xs font-medium transition hover:bg-paper"
+                >
+                  Pin
+                </button>
               </div>
             </div>
           )}

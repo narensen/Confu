@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { emptyReview, type PaperReview } from "@/lib/paper";
+import { emptyReview, type PaperReview, type PaperXRay } from "@/lib/paper";
 import { docLabel, EMPTY_MEMORY, type LearnerMemory, type PlanTopic, type SessionKind, type StudyPlan, type TutorAction } from "@/lib/types";
 import { answerRank, pageKind } from "@/lib/tutor/page-role";
 import type { Excerpt, FigureNote, Material } from "@/lib/tutor/prompts";
@@ -22,7 +22,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
   }
 
   const [docs, plan, memory] = await Promise.all([
-    supabase.from("documents").select("id, title, page_count").eq("session_id", sessionId).order("position").order("created_at"),
+    supabase.from("documents").select("id, title, page_count, meta").eq("session_id", sessionId).order("position").order("created_at"),
     supabase.from("study_plans").select("*").eq("session_id", sessionId).maybeSingle(),
     supabase.from("learner_memory").select("*").eq("session_id", sessionId).maybeSingle(),
   ]);
@@ -33,12 +33,17 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     topics = (data ?? []) as PlanTopic[];
   }
 
-  const materials: Material[] = ((docs.data ?? []) as { id: string; title: string; page_count: number }[]).map((d, i) => ({
+  const docRows = (docs.data ?? []) as { id: string; title: string; page_count: number; meta?: { xray?: PaperXRay | null } | null }[];
+  const materials: Material[] = docRows.map((d, i) => ({
     id: d.id,
     label: docLabel(i),
     title: d.title,
     pageCount: d.page_count,
   }));
+  const xrays = new Map<string, PaperXRay>();
+  for (const d of docRows) {
+    if (d.meta?.xray?.tldr) xrays.set(d.id, d.meta.xray);
+  }
 
   const sessionRow = session.data as {
     id: string;
@@ -61,6 +66,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     session: sessionRow,
     citeMode: sessionRow?.cite_mode === true,
     reviews,
+    xrays,
     materials,
     plan: plan.data as StudyPlan | null,
     topics,

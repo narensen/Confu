@@ -37,8 +37,7 @@ export function PaperCard({ doc, busy, onAttach }: { doc: SessionDoc; busy: bool
         <div className="mt-8 rounded-lg border border-dashed border-ink/40 bg-paper p-4 text-sm">
           <p className="font-medium">No PDF stored for this paper</p>
           <p className="mt-1 leading-relaxed text-muted">
-            It was added from its metadata, which is enough for a first pass, and the tutor can still look it up. For a second
-            or third pass, attach the PDF (for example, one you downloaded through your library).
+            It was added from its metadata and abstract, so you can already ask the tutor about it or run an X-Ray brief. Attach the PDF (for example, from your institution library) to unlock inline citation &amp; equation peeks, figure capture, and full-page reading.
           </p>
           <input
             ref={input}

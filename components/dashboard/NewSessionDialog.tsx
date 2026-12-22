@@ -43,7 +43,7 @@ export const KINDS: { kind: SessionKind; name: string; body: string; example: st
   {
     kind: "paper",
     name: "Papers",
-    body: "Read research papers in three passes. Add them by arXiv ID or DOI.",
+    body: "Live citation & equation peek, instant X-Ray briefs, notation decoding, and an AI co-reader.",
     example: "e.g. RL fine-tuning for LLM reasoning",
     icon: <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h7M9 17h5" />,
   },
@@ -261,20 +261,60 @@ function NewSessionDialog({ initialKind, onClose }: { initialKind: SessionKind |
               )}
 
               {kind === "paper" ? (
-                <label className="block">
-                  <span className={labelClass}>
-                    What are you researching? <span className="font-normal text-muted">(optional)</span>
-                  </span>
-                  <textarea
-                    rows={3}
-                    value={question}
-                    onChange={(e) => setQuestion(e.target.value)}
-                    disabled={busy}
-                    placeholder="Used to decide which papers deserve a deep read. You can add or change it later."
-                    className={`${inputClass} resize-y`}
-                  />
-                  <span className="mt-1 block text-xs text-muted">You&apos;ll add papers by arXiv ID, DOI or title inside the session.</span>
-                </label>
+                <>
+                  <label className="block">
+                    <span className={labelClass}>
+                      Research focus <span className="font-normal text-muted">(optional)</span>
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={question}
+                      onChange={(e) => setQuestion(e.target.value)}
+                      disabled={busy}
+                      placeholder="e.g. Comparing GRPO vs PPO for reasoning models. You can skip this or change it later."
+                      className={`${inputClass} resize-y`}
+                    />
+                    <span className="mt-1 block text-xs text-muted">Drop PDFs below, or paste an arXiv ID, DOI or title right inside the session.</span>
+                  </label>
+                  <div>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      accept="application/pdf"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        addFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        addFiles(e.dataTransfer.files);
+                      }}
+                      className="rounded-lg border border-dashed border-ink/40 bg-paper p-4 text-center"
+                    >
+                      {files.length > 0 && (
+                        <ul className="mb-3 space-y-1 text-left text-sm">
+                          {files.map((f) => (
+                            <li key={f.name + f.size} className="flex items-center gap-2">
+                              <span className="font-mono text-xs text-muted">PDF</span>
+                              <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                              <button type="button" onClick={() => setFiles((cur) => cur.filter((c) => c !== f))} className="text-xs text-muted hover:text-danger">
+                                Remove
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <button type="button" onClick={() => fileInput.current?.click()} className={`${ghostButtonClass} py-1.5 text-xs`}>
+                        {files.length ? "Add more PDFs" : "Drop or choose paper PDFs"}
+                      </button>
+                    </div>
+                  </div>
+                </>
               ) : (
                 <div>
                   <span className={labelClass}>

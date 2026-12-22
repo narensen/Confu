@@ -8,9 +8,9 @@ import { useModal } from "@/components/Modal";
 
 // How to learn here: what used to fill the empty chat, kept one key away.
 export const HOW_TO: [string, string][] = [
-  ["Select text", "in the PDF to ask a doubt, summarize it, see its context, or get it explained simply."],
-  ["Capture", "in the toolbar, then drag over a figure, table or equation. A vision model reads it and the tutor explains it."],
-  ["Teach me / Quiz me", "above the message box work through your plan one idea at a time, including topics beyond the PDF. Your progress is remembered."],
+  ["Select text", "in the PDF to ask a doubt, decode the intuition or math, critique a claim, or check context."],
+  ["Hover refs & equations", "like [14], Fig. 2, Table 1, or Eq. (3) in a paper to peek at them inline — and pin them floating while you scroll."],
+  ["Capture", "in the toolbar, then drag over any figure, table or equation to have it read by a vision model or pinned to the viewer."],
   ["Sources", "under the message box picks which files the tutor may cite, and whether every answer must cite a page."],
 ];
 
@@ -30,7 +30,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
   {
     group: "Tools (they slide out on the right; press again to put away)",
     keys: [
-      ["p", "Plan (Passes in a paper session, Practice in exam prep)"],
+      ["p", "Plan (Paper X-Ray in a paper session, Practice in exam prep)"],
       ["h", "Highlights"],
       ["f", "Files"],
       ["Esc", "Put away a tool that isn't pinned"],
@@ -39,7 +39,11 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
   {
     group: "Reading",
     keys: [
+      ["g", "Jump to any section, figure, equation, symbol or ref (⇧↵ pins it)"],
+      ["c", "Capture a figure, table or equation to explain or pin"],
+      ["j  k", "Smooth scroll down / up"],
       ["[  ]", "Previous / next open file"],
+      ["Alt [", "Jump back to the page you came from"],
       ["Shift W", "Close this file's tab (it stays in Files)"],
       ["n", "Open the next topic's pages"],
       ["z", "Full screen on or off"],

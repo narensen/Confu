@@ -4,7 +4,7 @@ import { useState } from "react";
 import { OnceTip } from "@/components/onboarding/Tips";
 import { Eyebrow } from "@/components/ui";
 import { formatMinutes, scheduleStatus, toISODate } from "@/lib/schedule";
-import type { PaperReview } from "@/lib/paper";
+import { paperStatus, STATUS_LABEL, type PaperReview } from "@/lib/paper";
 import type { PlanTopic, Resource, SessionDoc, StudyPlan, TopicStatus } from "@/lib/types";
 import { GoalSetup } from "./GoalSetup";
 import { CustomPace } from "./PaceDial";
@@ -30,7 +30,7 @@ type Props = {
   onRepace: (minutesPerDay: number, deadline: string) => Promise<void>;
   draftGoal?: string;
   setup: PlanSetup;
-  // Topics on a research paper link to its three passes.
+  // Topics on a research paper link to its Paper X-Ray.
   papers: Set<string>;
   reviews: Record<string, PaperReview>;
   onOpenPaper: (docId: string) => void;
@@ -281,7 +281,7 @@ function TopicRow({
             )}
             {paper && (
               <span className="rounded bg-ink px-1.5 py-px font-mono text-on-ink">
-                Paper · {paper.passes_done >= paper.target_pass ? "read" : `pass ${Math.min(3, paper.passes_done + 1)}/${paper.target_pass}`}
+                Paper · {STATUS_LABEL[paperStatus(paper)]}
               </span>
             )}
             <span className={overdue ? "font-medium text-warn" : ""}>Due {formatDate(t.due_date)}</span>
@@ -391,7 +391,7 @@ function TopicRow({
                   Open {docs.length > 1 ? `${doc!.label} ` : ""}p. {t.page_start}
                 </SmallButton>
               )}
-              {paper && <SmallButton onClick={() => onOpenPaper(doc!.id)}>Read with the passes</SmallButton>}
+              {paper && <SmallButton onClick={() => onOpenPaper(doc!.id)}>Paper X-Ray</SmallButton>}
               {!active && !completed && <SmallButton onClick={() => onFocusTopic(t)}>Focus on this</SmallButton>}
               {completed ? (
                 <>

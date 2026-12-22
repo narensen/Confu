@@ -1,11 +1,14 @@
 "use client";
 
-import { PassesPanel, type PaperTool } from "@/components/paper/PassesPanel";
+import { PaperPanel, type PaperTool } from "@/components/paper/PaperPanel";
+import type { StickyPin } from "@/components/pdf/StickyPins";
 import { ExamProgress } from "@/components/exam/ExamProgress";
 import { PracticePanel } from "@/components/exam/PracticePanel";
 import type { ExamPractice } from "@/components/exam/useExamPractice";
-import type { PaperReview } from "@/lib/paper";
-import type { ChatMessage, Highlight, LearnerMemory, PlanTopic, SavedAnswer, SessionDoc, SessionKind, StudyPlan, TopicStatus } from "@/lib/types";
+import { paperStatus, type PaperReview, type PaperXRay } from "@/lib/paper";
+import type { PaperMeta } from "@/lib/pdf/add-paper";
+import type { PaperIndex } from "@/lib/pdf/paper-index";
+import type { ChatMessage, Highlight, LearnerMemory, PlanTopic, Rect, SavedAnswer, SessionDoc, SessionKind, StudyPlan, TopicStatus } from "@/lib/types";
 import { ChatPanel } from "./ChatPanel";
 import { CiteResolver, type CiteTarget } from "./CitePreview";
 import type { HighlightColor } from "@/lib/highlights";
@@ -16,9 +19,9 @@ import { FilesPanel, type FilesProps } from "./FilesPanel";
 import type { CiteFiles, SendRequest } from "./Workspace";
 
 // What can be on screen beside the PDF: the tutor's chat, or one of the
-// session's tools (the plan, a paper's passes, practice, highlights, progress,
+// session's tools (the plan, paper X-Ray, practice, highlights, progress,
 // files). The workspace decides where each is shown; this only draws it.
-export type Tab = "chat" | "plan" | "passes" | "practice" | "highlights" | "memory" | "files";
+export type Tab = "chat" | "plan" | "papers" | "practice" | "highlights" | "memory" | "files";
 export type ToolTab = Exclude<Tab, "chat">;
 
 // A tool as it's listed in the rail: its name, what it's for, a short count
@@ -33,17 +36,22 @@ export type PaperProps = {
   activeDocId: string | null;
   onSelectDoc: (docId: string) => void;
   onUpdate: (docId: string, patch: Partial<PaperReview>, persist?: boolean) => void;
+  onXRaySaved: (docId: string, xray: PaperXRay) => void;
   onResearchGoal: (goal: string) => void;
   fetching: string | null; // papers still being fetched and added ("Adding … 2/4")
-  // Study sessions: which materials are research papers (read with the passes).
+  // Study sessions: which materials are research papers.
   paperIds: Set<string>;
   onMarkPaper: (docId: string) => void;
   onAddPapers: () => void;
-  studyGoal: string; // the study plan's goal, the default for triage and suggestions
+  onAddPaperMeta: (paper: PaperMeta) => Promise<void>;
+  studyGoal: string;
   onOpenMap: () => void;
   onTool: (tool: PaperTool) => void;
-  passesOpen: boolean; // one paper's passes shown, rather than the reading list
-  onPassesOpen: (open: boolean) => void;
+  paperOpen: boolean; // single paper X-Ray view vs all-papers reading deck
+  onPaperOpen: (open: boolean) => void;
+  paperIndex: PaperIndex | null;
+  renderCrop: ((page: number, rect: Rect) => Promise<string | null>) | null;
+  onPinToViewer: (pin: StickyPin) => void;
 };
 
 export type PanelProps = {
@@ -91,11 +99,10 @@ export type PanelProps = {
 // simple: practise, see progress, files.
 export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "topics" | "highlights" | "saved" | "files" | "paper" | "exam">): Section[] {
   const done = p.topics.filter((t) => t.status === "completed").length;
-  // Papers inside a study session get the paper session's three-pass tools.
   const studyPapers = p.kind === "study" ? p.docs.filter((d) => p.paper.paperIds.has(d.id)) : [];
-  const passDocs = p.kind === "paper" ? p.docs : studyPapers;
-  const finished = passDocs.filter((d) => (p.paper.reviews[d.id]?.passes_done ?? 0) >= (p.paper.reviews[d.id]?.target_pass ?? 1)).length;
-  const passesBadge = passDocs.length ? `${finished}/${passDocs.length}` : undefined;
+  const paperDocs = p.kind === "paper" ? p.docs : studyPapers;
+  const readCount = paperDocs.filter((d) => paperStatus(p.paper.reviews[d.id]) === "read").length;
+  const papersBadge = paperDocs.length ? (readCount ? `${readCount}/${paperDocs.length}` : String(paperDocs.length)) : undefined;
   // Files: how many, and a dot for what's still coming in or waiting to be added from the goal.
   const waiting = p.files.uploads.length + (p.files.later ? p.files.later.later.papers.length + p.files.later.later.links.length : 0);
   const files: Section = {
@@ -127,11 +134,11 @@ export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "top
 
   return [
     p.kind === "paper"
-      ? { id: "passes", label: "Passes", hint: "Read each paper in three passes", badge: passesBadge, shortcut: "P" }
+      ? { id: "papers", label: "X-Ray", hint: "Paper brief, figures, equations, notation & notes", badge: papersBadge, shortcut: "P" }
       : p.plan
         ? { id: "plan", label: "Plan", hint: "Your goal, broken into topics", badge: `${done}/${p.topics.length}`, shortcut: "P" }
         : { id: "plan", label: "Plan", hint: "Set your goal to get a plan", dot: true, shortcut: "P" },
-    ...(studyPapers.length ? [{ id: "passes" as const, label: "Papers", hint: "The research papers here, read in three passes", badge: passesBadge }] : []),
+    ...(studyPapers.length ? [{ id: "papers" as const, label: "Papers", hint: "Paper X-Ray, notation & notes", badge: papersBadge }] : []),
     highlightsSection,
     { id: "memory", label: "Progress", hint: "What the tutor knows about you" },
     files,
@@ -165,17 +172,26 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             reading={props.reading}
             onJump={props.onJump}
             onCite={props.onCite}
-            onOpenPlan={() => onView(props.kind === "paper" ? "passes" : props.kind === "exam" ? "practice" : "plan")}
-            onOpenPaper={() => onView("passes")}
+            onOpenPlan={() => onView(props.kind === "paper" ? "papers" : props.kind === "exam" ? "practice" : "plan")}
+            onOpenPaper={() => {
+              props.paper.onPaperOpen(true);
+              onView("papers");
+            }}
             kind={props.kind}
             citeMode={props.citeMode}
             onCiteMode={props.onCiteMode}
             citeFiles={props.citeFiles}
             activeDocId={props.paper.activeDocId}
-            paperFocus={(() => {
-              const r = activePaper ? props.paper.reviews[activePaper.id] : undefined;
-              return activePaper && r ? { label: activePaper.label, title: activePaper.title, done: r.passes_done, target: r.target_pass } : null;
-            })()}
+            paperFocus={
+              activePaper
+                ? {
+                    label: activePaper.label,
+                    title: activePaper.title,
+                    status: paperStatus(props.paper.reviews[activePaper.id]),
+                    hasXray: Boolean(activePaper.meta.xray?.tldr),
+                  }
+                : null
+            }
             saved={props.saved}
             onSaveAnswer={props.onSaveAnswer}
             onUnsaveAnswer={props.onUnsaveAnswer}
@@ -191,13 +207,13 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             onAsk={(message) => props.onSend({ action: "chat", message })}
           />
         )}
-        {view === "passes" && (
-          <PassesPanel
+        {view === "papers" && (
+          <PaperPanel
             sessionId={props.sessionId}
             inStudy={props.kind === "study"}
             docs={props.kind === "paper" ? props.docs : props.docs.filter((d) => props.paper.paperIds.has(d.id))}
-            onMarkPaper={props.paper.onMarkPaper}
             onAddPapers={props.paper.onAddPapers}
+            onAddPaperMeta={props.paper.onAddPaperMeta}
             studyGoal={props.paper.studyGoal}
             onOpenMap={props.paper.onOpenMap}
             onTool={props.paper.onTool}
@@ -206,12 +222,17 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             researchGoal={props.paper.researchGoal}
             busy={Boolean(props.busy)}
             onSelectDoc={props.paper.onSelectDoc}
+            onJump={props.onJump}
             onUpdate={props.paper.onUpdate}
+            onXRaySaved={props.paper.onXRaySaved}
             onResearchGoal={props.paper.onResearchGoal}
             fetching={props.paper.fetching}
             onSend={props.onSend}
-            passesOpen={props.paper.passesOpen}
-            onPassesOpen={props.paper.onPassesOpen}
+            paperOpen={props.paper.paperOpen}
+            onPaperOpen={props.paper.onPaperOpen}
+            paperIndex={props.paper.paperIndex}
+            renderCrop={props.paper.renderCrop}
+            onPinToViewer={props.paper.onPinToViewer}
           />
         )}
         {view === "plan" && (
@@ -232,13 +253,14 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             reviews={props.paper.reviews}
             onOpenPaper={(docId) => {
               props.paper.onSelectDoc(docId);
-              props.paper.onPassesOpen(true);
-              onView("passes");
+              props.paper.onPaperOpen(true);
+              onView("papers");
             }}
             onMarkPaper={(docId) => {
               props.paper.onMarkPaper(docId);
               props.paper.onSelectDoc(docId);
-              onView("passes");
+              props.paper.onPaperOpen(true);
+              onView("papers");
             }}
             onTeach={(t) => {
               props.onFocusTopic(t);

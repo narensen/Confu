@@ -8,14 +8,14 @@ import { Markdown } from "@/components/workspace/Markdown";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
 import { bibKeys, toBibtex, type BibPaper } from "@/lib/bibtex";
 import { connectZotero, sendNotesToZotero, type ZoteroAccount } from "@/lib/import/zotero";
-import { PASSES, passNotes, type PaperReview } from "@/lib/paper";
+import { hasPaperNotes, paperNoteText, paperStatus, STATUS_LABEL, type PaperReview } from "@/lib/paper";
 import { track } from "@/lib/telemetry";
 import type { SessionDoc } from "@/lib/types";
-import type { PaperTool } from "./PassesPanel";
+import type { PaperTool } from "./PaperPanel";
 import { useModal } from "@/components/Modal";
 
 // The paper tools behind the Papers panel's buttons: BibTeX export, sending
-// pass notes to Zotero, a related-work draft and a side-by-side comparison.
+// notes to Zotero, a related-work draft and a side-by-side comparison.
 
 const bibOf = (d: SessionDoc): BibPaper => ({
   title: d.title,
@@ -41,17 +41,22 @@ export function exportBibtex(papers: SessionDoc[], title: string) {
   toast(`Downloaded ${papers.length} ${papers.length === 1 ? "reference" : "references"} as BibTeX.`);
 }
 
-const hasNotes = (r: PaperReview | undefined) => Boolean(r && (r.triage_reason || PASSES.some((p) => Object.values(passNotes(r, p.n)).some((v) => v && v !== "1" && v.trim()))));
+const hasNotes = (d: SessionDoc, r: PaperReview | undefined) => Boolean(hasPaperNotes(r) || d.meta.xray?.tldr);
 
-function notesHtml(r: PaperReview) {
+function notesHtml(d: SessionDoc, r: PaperReview | undefined) {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const parts: string[] = [`<p><b>Read with Confu</b>: ${r.passes_done} of ${r.target_pass} passes done.${r.triage_reason ? ` ${esc(r.triage_reason)}` : ""}</p>`];
-  for (const p of PASSES) {
-    const notes = passNotes(r, p.n);
-    const filled = p.fields.filter((f) => notes[f.key]?.trim());
-    if (!filled.length) continue;
-    parts.push(`<h2>Pass ${p.n}: ${esc(p.name)}</h2>`);
-    for (const f of filled) parts.push(`<p><b>${esc(f.label)}</b><br>${esc(notes[f.key].trim()).replace(/\n/g, "<br>")}</p>`);
+  const status = STATUS_LABEL[paperStatus(r)];
+  const parts: string[] = [`<p><b>Read with Confu</b> · ${esc(status)}</p>`];
+  const xray = d.meta.xray;
+  if (xray?.tldr) {
+    parts.push(`<h2>Paper X-Ray</h2>`);
+    parts.push(`<p>${esc(xray.tldr)}</p>`);
+    if (xray.method) parts.push(`<p><b>Method</b>: ${esc(xray.method)}</p>`);
+    if (xray.evidence) parts.push(`<p><b>Evidence</b>: ${esc(xray.evidence)}</p>`);
+  }
+  const note = paperNoteText(r).trim();
+  if (note) {
+    parts.push(`<h2>Notes</h2><p>${esc(note).replace(/\n/g, "<br>")}</p>`);
   }
   return parts.join("\n");
 }
@@ -138,7 +143,7 @@ function PaperPicker({ papers, picked, setPicked, max, note }: { papers: Session
 const ZOTERO_KEY = "confu:zotero-key";
 
 function ZoteroSend({ papers, reviews }: { papers: SessionDoc[]; reviews: Record<string, PaperReview> }) {
-  const withNotes = papers.filter((d) => hasNotes(reviews[d.id]));
+  const withNotes = papers.filter((d) => hasNotes(d, reviews[d.id]));
   const [key, setKey] = useState(() => {
     try {
       return localStorage.getItem(ZOTERO_KEY) ?? "";
@@ -164,7 +169,7 @@ function ZoteroSend({ papers, reviews }: { papers: SessionDoc[]; reviews: Record
         .filter((d) => picked.has(d.id))
         .map((d) => ({
           paper: { title: d.title, authors: d.meta.authors ?? [], year: d.meta.year ?? null, venue: d.meta.venue ?? null, abstract: d.meta.abstract ?? null, doi: d.meta.doi ?? null, arxiv_id: d.meta.arxiv_id ?? null, url: d.sourceUrl ?? "", pdf_url: null },
-          html: notesHtml(reviews[d.id]),
+          html: notesHtml(d, reviews[d.id]),
         }));
       const r = await sendNotesToZotero(acc, list, setStatus);
       setResult(r);
@@ -176,11 +181,11 @@ function ZoteroSend({ papers, reviews }: { papers: SessionDoc[]; reviews: Record
     }
   }
 
-  if (!withNotes.length) return <p className="text-sm text-muted">No pass notes yet. Write some in a paper&apos;s passes, then send them here.</p>;
+  if (!withNotes.length) return <p className="text-sm text-muted">No notes or X-Ray briefs yet. Run an X-Ray or jot a note in a paper&apos;s panel, then send them here.</p>;
   return (
     <div className="space-y-4">
       <p className="text-sm leading-relaxed text-muted">
-        Each paper&apos;s pass notes go to its item in your Zotero library (found by title, or created) as a note tagged “Confu”. Sending again adds a new note.
+        Each paper&apos;s notes and X-Ray brief go to its item in your Zotero library (found by title, or created) as a note tagged “Confu”. Sending again adds a new note.
         Your key goes straight from your browser to Zotero.
       </p>
       <label className="block">
@@ -274,10 +279,9 @@ function RelatedWork({ sessionId, papers, reviews, goal }: { sessionId: string; 
   return (
     <div className="space-y-4">
       <p className="text-sm leading-relaxed text-muted">
-        Confu groups the papers by theme and links them to your goal, citing them by their BibTeX keys. It works from your pass notes where you have them, so
-        it&apos;s better after you&apos;ve read.
+        Confu groups the papers by theme and links them to your goal, citing them by their BibTeX keys. It works from your notes and X-Ray briefs where you have them.
       </p>
-      <PaperPicker papers={papers} picked={picked} setPicked={setPicked} max={15} note={(d) => (hasNotes(reviews[d.id]) ? "Has your notes" : "Abstract only")} />
+      <PaperPicker papers={papers} picked={picked} setPicked={setPicked} max={15} note={(d) => (hasNotes(d, reviews[d.id]) ? "Has notes / X-Ray" : "Abstract only")} />
       {error && <p className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
       <button type="button" onClick={run} disabled={pending || chosen.length < 2} className={`${buttonClass} py-1.5`}>
         {pending ? "Drafting…" : chosen.length < 2 ? "Pick at least two papers" : `Draft from ${chosen.length} papers`}

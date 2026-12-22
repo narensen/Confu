@@ -1,20 +1,26 @@
 import type { TutorAction } from "@/lib/types";
 
-export const ACTION_LABELS: Record<TutorAction, string> = {
+export const ACTION_LABELS: Record<string, string> = {
   chat: "Chat",
   ask: "Doubt",
   summarize: "Summarize",
-  context: "Understand context",
+  context: "Context",
   simplify: "Explain simply",
   figure: "Figure",
   quiz: "Check my understanding",
   teach: "Teach me",
   diagram: "Diagram",
-  pass1_check: "Check my five Cs",
-  pass2_figures: "Walk me through the figures",
-  pass2_check: "Check my explanation",
+  paper_intuition: "Intuition",
+  paper_math: "Decode math",
+  paper_critique: "Reviewer #2",
+  paper_feynman: "Explain back",
+  paper_followups: "Follow-up papers",
+  // Legacy stored messages stay readable.
+  pass1_check: "Paper overview",
+  pass2_figures: "Figures walkthrough",
+  pass2_check: "Explanation check",
   pass3_rebuild: "Re-implementation",
-  pass3_probe: "Probe for weaknesses",
+  pass3_probe: "Critical review",
 };
 
 function quote(text: string, max = 600): string {
@@ -40,10 +46,10 @@ export function displayUserTurn(input: {
   if (selection?.text) parts.push(`${quote(selection.text)}\n> — ${where(selection.page)}`);
   if (action === "figure" && figurePage) parts.push(`📷 Captured region on ${where(figurePage)}`);
 
-  const label = ACTION_LABELS[action];
+  const label = ACTION_LABELS[action] ?? "Paper";
   if (message?.trim()) {
     parts.push(action === "chat" || action === "ask" || action === "figure" ? message.trim() : `**${label}:** ${message.trim()}`);
-  } else if (action.startsWith("pass") || action === "quiz" || action === "teach" || action === "diagram") {
+  } else if (action.startsWith("paper_") || action === "quiz" || action === "teach" || action === "diagram") {
     parts.push(`**${label}**${topicTitle ? ` — ${topicTitle}` : ""}`);
   } else if (action !== "chat") {
     parts.push(`**${label}**`);

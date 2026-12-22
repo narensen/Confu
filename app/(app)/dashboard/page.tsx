@@ -3,6 +3,7 @@ import { Library, type LibrarySession, type NextStep } from "@/components/dashbo
 import { getCurrentRole, requireUser } from "@/lib/dal";
 import { getKeyInfo } from "@/lib/groq-keys";
 import { isOwner } from "@/lib/plans";
+import { paperStatus, type PaperStatus } from "@/lib/paper";
 import { createClient } from "@/lib/supabase/server";
 import { docLabel, type SessionKind } from "@/lib/types";
 import { logError } from "@/lib/log";
@@ -120,10 +121,11 @@ async function LibraryLoader() {
     };
     const scores = (r.exam_attempts ?? []).map((a) => a.score);
     const reviews = r.paper_reviews ?? [];
-    // Every paper with its passes: done so far, and the pass it should reach.
+    // Every paper with its reading status (unread / reading / read).
     const papers = docs.map((d) => {
       const review = reviews.find((x) => x.document_id === d.id);
-      return { title: d.title, target: review?.target_pass ?? 1, done: review?.passes_done ?? 0 };
+      const status: PaperStatus = review ? paperStatus({ passes_done: review.passes_done as 0 | 1 | 2 | 3, target_pass: review.target_pass as 1 | 2 | 3 }) : "unread";
+      return { title: d.title, status };
     });
     return {
       id: r.id,
@@ -144,7 +146,7 @@ async function LibraryLoader() {
           }
         : null,
       exam: r.kind === "exam" ? { examDate: r.exam_date, answered: scores.length, accuracy: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null } : null,
-      paper: r.kind === "paper" ? { total: papers.length, done: papers.filter((x) => x.done >= x.target).length, papers } : null,
+      paper: r.kind === "paper" ? { total: papers.length, done: papers.filter((x) => x.status === "read").length, papers } : null,
     };
   });
 

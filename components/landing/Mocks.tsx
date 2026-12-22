@@ -197,29 +197,23 @@ export function ExamMock() {
 export function PaperMock() {
   return (
     <div aria-hidden className="space-y-1.5">
-      <div data-mock-item className="rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
-        2402.03300 <span className="text-muted">→</span> <Chip dark>PDF available</Chip>
+      <div data-mock-item className="flex items-center justify-between rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
+        <span>arXiv:2402.03300</span>
+        <Chip dark>X-Ray ready</Chip>
+      </div>
+      <div data-mock-item className="rounded-md border border-ink bg-brand-faint px-2.5 py-2 text-[10px] leading-snug">
+        <span className="font-mono text-[9px] uppercase tracking-wider text-muted">Peek · Eq. (3) · p. 4</span>
+        <p className="mt-1 font-medium">Group-relative advantage removes the critic network and normalizes rewards per prompt group.</p>
       </div>
       {[
-        ["D1", "Proximal Policy Optimization", 2, 1],
-        ["D2", "DeepSeekMath: GRPO", 3, 2],
-        ["D3", "Let's Verify Step by Step", 2, 2],
-        ["D4", "A survey of LLMs", 1, 1],
-      ].map(([l, t, target, done]) => (
-        <div key={l as string} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
-          <Chip dark={l === "D2"}>{l}</Chip>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[10px] font-medium">{t}</p>
-            <div className="mt-1 flex gap-0.5">
-              {[1, 2, 3].map((n) => (
-                <span
-                  key={n}
-                  className={`h-1 w-4 rounded-full ${n <= (done as number) ? "bg-ink" : n <= (target as number) ? "bg-ink/20" : "border border-dashed border-ink/20"}`}
-                />
-              ))}
-            </div>
-          </div>
-          <span className="font-mono text-[9px] text-muted">pass {target}</span>
+        ["D1", "DeepSeekMath: GRPO", "Reading"],
+        ["D2", "Proximal Policy Optimization", "Read"],
+        ["D3", "Let's Verify Step by Step", "To read"],
+      ].map(([l, t, st]) => (
+        <div key={l} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
+          <Chip dark={l === "D1"}>{l}</Chip>
+          <p className="min-w-0 flex-1 truncate text-[10px] font-medium">{t}</p>
+          <span className="font-mono text-[9px] text-muted">{st}</span>
         </div>
       ))}
     </div>

@@ -14,7 +14,7 @@ type Props = {
   // Paper sessions open the "Add papers" dialog instead of a file picker.
   onAddClick?: () => void;
   addLabel?: string;
-  // Study sessions: which files are papers (recognised automatically), and the way to their passes.
+  // Study sessions: which files are papers (recognised automatically), and the way to their X-Ray.
   paperIds?: Set<string>;
   onPaper?: (docId: string) => void;
 };
@@ -295,18 +295,18 @@ export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose
         }}
       />
       {overflow && <TabsMenu docs={docs} activeId={activeId} onSelect={onSelect} />}
-      {/* A paper (recognised automatically) gets a shortcut to its three passes. */}
+      {/* A paper (recognised automatically) gets a shortcut to its Paper X-Ray. */}
       {onPaper && active && activeIsPaper && (
         <button
           type="button"
           onClick={() => onPaper(active.id)}
-          title="Open this paper's three passes"
+          title="Open Paper X-Ray: brief, notation, figures & notes"
           className="hidden shrink-0 items-center gap-1.5 border-l border-ink bg-brand px-3 text-xs font-medium transition duration-200 hover:bg-brand sm:flex"
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
             <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h7M9 17h5" />
           </svg>
-          Open its passes
+          Paper X-Ray
         </button>
       )}
       <button

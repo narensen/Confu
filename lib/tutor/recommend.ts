@@ -17,7 +17,7 @@ import { findByTitle, papersByArxivIds, sameTitle, searchPapers, titleWithin, ty
 //      only, by id, so it can never suggest a paper that doesn't exist.
 
 export type Stage = "start" | "core" | "frontier";
-export type Recommendation = { paper: PaperMeta; stage: Stage; pass: 1 | 2 | 3; why: string };
+export type Recommendation = { paper: PaperMeta; stage: Stage; why: string };
 
 const clip = (s: string | null | undefined, n: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -51,7 +51,7 @@ export async function learnerBackground(supabase: SupabaseClient, userId: string
       parts.push(
         `material: ${sDocs
           .slice(0, 8)
-          .map((d) => `"${clip(d.title, 70)}"${passesBy.has(d.id) ? ` (${passesBy.get(d.id)} of 3 passes read)` : ""}`)
+          .map((d) => `"${clip(d.title, 70)}"${passesBy.has(d.id) && (passesBy.get(d.id) ?? 0) >= 2 ? " (read)" : ""}`)
           .join(", ")}`,
       );
     }
@@ -92,7 +92,6 @@ const Picks = z.object({
       z.object({
         id: z.string(),
         stage: z.enum(["start", "core", "frontier"]).catch("core"),
-        pass: z.coerce.number().int().min(1).max(3).catch(1),
         why: z.string().max(600).catch(""),
       }),
     )
@@ -237,11 +236,11 @@ Choose 6–10 papers that together take them from where they are to the research
 - "core": 2–4 key methods papers they must understand deeply.
 - Papers marked "a landmark paper in this area" are the field's canonical works: include every one that fits the goal (they make up most of "start" and "core"); a recent paper with few citations should not displace a landmark.
 - "frontier": 2–3 recent papers (last ~3 years) showing open problems or the current state of the art.
-For each: "pass" = how deep to read with Keshav's three-pass method (3 only for what they'll build on, 1 for context), and "why": one or two sentences, specific to THIS person (link to what they studied or are missing). Only say what a paper does if its title or abstract above says so; never credit it with a method or result it doesn't state. Plain text, no Markdown.
+For each: "why": one or two crisp sentences specific to THIS person (what this paper introduces and why it fits right here in their path). Only say what a paper does if its title or abstract above says so; never credit it with a method or result it doesn't state. Plain text, no Markdown.
 Order picks in the sequence they should read them.
 "summary": 2 sentences on the path and where it leads. If the candidates are poor for the goal, pick fewer and say so in the summary.
 The ids (P1, P2…) are only for your reply's "id" fields: never mention them in "summary" or "why"; the reader never sees them.
-Return ONLY JSON: {"summary": "string", "picks": [{"id": "P3", "stage": "start" | "core" | "frontier", "pass": 1 | 2 | 3, "why": "string"}]}`,
+Return ONLY JSON: {"summary": "string", "picks": [{"id": "P3", "stage": "start" | "core" | "frontier", "why": "string"}]}`,
   );
 
   // In case an id slips into the prose anyway: "(P1, P2)" or a bare "P3".
@@ -253,7 +252,7 @@ Return ONLY JSON: {"summary": "string", "picks": [{"id": "P3", "stage": "start" 
     const c = byId.get(p.id.trim().toLowerCase());
     if (!c || seen.has(c.id)) continue; // unknown id: ignore, never trust a made-up paper
     seen.add(c.id);
-    items.push({ paper: c.paper, stage: p.stage, pass: p.pass as 1 | 2 | 3, why: noIds(p.why) });
+    items.push({ paper: c.paper, stage: p.stage, why: noIds(p.why) });
   }
   return { summary: noIds(picked.summary), items };
 }

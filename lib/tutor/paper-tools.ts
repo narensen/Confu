@@ -2,11 +2,11 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS, modelBudget, parseJsonObject, stripReasoning, type Groq } from "@/lib/groq";
-import { notesText, type PaperReview } from "@/lib/paper";
+import { notesText, type PaperReview, type PaperXRay } from "@/lib/paper";
 
 // Paper tools run on request: a related-work draft built from the student's
-// own pass notes, and a side-by-side comparison. Both work only from what's
-// in the session (abstracts, opening pages, notes), never invented sources.
+// own notes and X-Ray summaries, and a side-by-side comparison. Both work only
+// from what's in the session (abstracts, opening pages, notes), never invented sources.
 
 export type ToolPaper = { id: string; title: string; authors: string[]; year: number | null; abstract: string; opening: string; notes: string };
 
@@ -20,7 +20,12 @@ export async function loadToolPapers(supabase: SupabaseClient, sessionId: string
   return ((docs ?? []) as { id: string; title: string; meta: Record<string, unknown> | null }[]).map((d) => {
     const m = d.meta ?? {};
     const review = byDoc.get(d.id);
-    const notes = review ? notesText(review) : "";
+    const rawNotes = review ? notesText(review) : "";
+    const xray = m.xray as PaperXRay | undefined;
+    const xrayBrief = xray?.tldr
+      ? [xray.tldr, xray.method && `Method: ${xray.method}`, xray.evidence && `Evidence: ${xray.evidence}`].filter(Boolean).join("\n")
+      : "";
+    const combinedNotes = [rawNotes !== "No notes yet." ? rawNotes : "", xrayBrief].filter(Boolean).join("\n\n").slice(0, 3000);
     return {
       id: d.id,
       title: d.title,
@@ -34,7 +39,7 @@ export async function loadToolPapers(supabase: SupabaseClient, sessionId: string
         .join(" ")
         .replace(/\s+/g, " ")
         .slice(0, 3000),
-      notes: notes === "No notes yet." ? "" : notes.slice(0, 3000),
+      notes: combinedNotes,
     };
   });
 }

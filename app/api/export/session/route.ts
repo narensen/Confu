@@ -1,12 +1,12 @@
 import { connection } from "next/server";
 import { colorOf, HIGHLIGHT_COLORS } from "@/lib/highlights";
-import { PASSES } from "@/lib/paper";
+import { paperNoteText, type PaperReview, type PaperXRay } from "@/lib/paper";
 import { cueFor, revealFor, type ReviewItem } from "@/lib/review";
 import { createClient } from "@/lib/supabase/server";
 
 // A session to take elsewhere. format=md: one Markdown file (opens in
 // Obsidian, Notion, any editor): the goal, the plan with what's done, every
-// highlight and note by file, and the paper pass notes. format=anki: the
+// highlight and note by file, and paper X-Ray briefs & notes. format=anki: the
 // session's review cards as an Anki import file (File → Import).
 export async function GET(request: Request) {
   await connection();
@@ -112,20 +112,29 @@ export async function GET(request: Request) {
     }
   }
 
-  const reviews = (reviewRows ?? []) as { document_id: string; passes_done: number; pass1: Record<string, string>; pass2: Record<string, string>; pass3: Record<string, string> }[];
-  const withNotes = reviews.filter((r) => [r.pass1, r.pass2, r.pass3].some((p) => Object.values(p ?? {}).some((v) => typeof v === "string" && v.trim())));
-  if (withNotes.length) {
-    out.push("## Paper notes", "");
-    for (const r of withNotes) {
-      const d = docs.find((x) => x.id === r.document_id);
-      out.push(`### ${one(d?.title) || "Paper"}`, "");
-      for (const pass of PASSES) {
-        const notes = (r as unknown as Record<string, Record<string, string>>)[`pass${pass.n}`] ?? {};
-        const filled = pass.fields.filter((f) => typeof notes[f.key] === "string" && notes[f.key].trim());
-        if (!filled.length) continue;
-        out.push(`**Pass ${pass.n}: ${pass.name}**`, "");
-        for (const f of filled) out.push(`- ${f.label}: ${notes[f.key].trim().replace(/\n+/g, " ")}`);
+  const reviews = (reviewRows ?? []) as PaperReview[];
+  const reviewByDoc = new Map(reviews.map((r) => [r.document_id, r]));
+  const paperExports = docs.filter((d) => {
+    const r = reviewByDoc.get(d.id);
+    const xray = (d.meta as { xray?: PaperXRay } | null)?.xray;
+    return Boolean(xray?.tldr || (r && paperNoteText(r).trim()));
+  });
+  if (paperExports.length) {
+    out.push("## Paper briefs and notes", "");
+    for (const d of paperExports) {
+      const r = reviewByDoc.get(d.id);
+      const xray = (d.meta as { xray?: PaperXRay } | null)?.xray;
+      out.push(`### ${one(d.title) || "Paper"}`, "");
+      if (xray?.tldr) {
+        out.push(`**Core bet:** ${xray.tldr}`, "");
+        if (xray.problem) out.push(`- Problem: ${xray.problem}`);
+        if (xray.method) out.push(`- Method: ${xray.method}`);
+        if (xray.evidence) out.push(`- Evidence: ${xray.evidence}`);
         out.push("");
+      }
+      const note = paperNoteText(r).trim();
+      if (note) {
+        out.push("**Notes**", "", note, "");
       }
     }
   }

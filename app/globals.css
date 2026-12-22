@@ -499,6 +499,20 @@ html { scroll-behavior: smooth; }
 .pdf-page .react-pdf__Page__textContent mark.pdf-hit { background: rgba(253, 216, 53, 0.9); color: transparent; border-radius: 2px; padding: 0; margin: 0; }
 .pdf-page[data-hit="current"] .react-pdf__Page__textContent mark.pdf-hit { background: rgba(255, 149, 0, 0.8); }
 
+/* Live Paper X-Ray inline links inside the PDF text layer:
+   dotted ink underline, warm yellow wash on hover, keeps native text selection intact. */
+.pdf-page .react-pdf__Page__textContent .paper-ref {
+  pointer-events: auto;
+  cursor: pointer;
+  border-bottom: 1.5px dotted rgba(13, 13, 12, 0.36);
+  border-radius: 2px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.pdf-page .react-pdf__Page__textContent .paper-ref:hover {
+  background: rgba(250, 204, 21, 0.45);
+  border-bottom-color: rgba(13, 13, 12, 0.9);
+}
+
 /* Reading themes: only the page changes; the app around it stays light.
    Night inverts the page and rotates hue back, so highlights stay yellow-ish
    and figures keep their colours' meaning. */
@@ -509,3 +523,9 @@ html { scroll-behavior: smooth; }
 
 /* Margin notes stay their own colour in night mode (the page is inverted). */
 [data-reader="night"] .pdf-page .pdf-note { filter: invert(0.88) hue-rotate(180deg); }
+
+/* Cropped figures/equations inside X-Ray Peek and Sticky Pins adapt to Sepia & Night
+   so hovering or pinning an equation in night mode never flashes glaring white. */
+[data-reader="sepia"] .xray-crop-box img { filter: sepia(0.35) saturate(1.1) brightness(0.97); }
+[data-reader="night"] .xray-crop-box { background: #1c1c1a !important; }
+[data-reader="night"] .xray-crop-box img { filter: invert(0.88) hue-rotate(180deg); }

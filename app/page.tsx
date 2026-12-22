@@ -14,7 +14,7 @@ import { siteStats } from "@/lib/site-stats";
 export const metadata: Metadata = {
   title: "Confu — understand it deeply, not just skim it",
   description:
-    "An AI tutor that works from your own material. Study toward a goal, prepare for exams with practice questions from your notes, or read research papers in three passes.",
+    "An AI tutor that works from your own material. Study toward a goal, prepare for exams with practice questions from your notes, or dissect research papers with live citation & equation peek and Paper X-Ray.",
 };
 
 const MODES = [
@@ -34,9 +34,9 @@ const MODES = [
   },
   {
     tag: "Papers",
-    title: "Read research the right way",
-    body: "Add papers by arXiv ID, DOI or title. No PDF hunting. Read them with Keshav's three-pass method, with a coach that pushes you to think.",
-    points: ["Triage: which papers deserve a deep read", "Five Cs, explain-back, re-implementation", "A literature map of what cites what"],
+    title: "Read research without losing your place",
+    body: "Add papers by arXiv ID, DOI, title, or PDF. Hover citations, figures, and equations to peek and pin them floating as you read, decode dense notation, and debate a sharp Reviewer #2 co-reader.",
+    points: ["Live inline peek & sticky pins for figures, equations & refs", "Instant Paper X-Ray brief & mathematical notation decoder", "Literature citation map, side-by-side compare & BibTeX"],
     mock: <PaperMock />,
   },
 ];

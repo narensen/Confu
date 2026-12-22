@@ -12,6 +12,7 @@ import { GettingStarted, OnceTip } from "@/components/onboarding/Tips";
 import { Eyebrow } from "@/components/ui";
 import { countdownLabel, daysUntil } from "@/lib/exam";
 import { ago } from "@/lib/format-usage";
+import { STATUS_LABEL, type PaperStatus } from "@/lib/paper";
 import { setLibrarySort, togglePinnedSession, useLibrarySort, usePinnedSessions, type LibrarySort } from "@/lib/prefs";
 import { formatMinutes } from "@/lib/schedule";
 import type { SessionKind } from "@/lib/types";
@@ -47,7 +48,7 @@ export type LibrarySession = {
   resume: { docId: string; label: string; page: number } | null;
   study: { goal: string; done: number; total: number; deadline: string; open: NextStep[] } | null;
   exam: { examDate: string | null; answered: number; accuracy: number | null } | null;
-  paper: { total: number; done: number; papers: { title: string; target: number; done: number }[] } | null;
+  paper: { total: number; done: number; papers: { title: string; status: PaperStatus }[] } | null;
 };
 
 const KIND_LABEL: Record<SessionKind, string> = { study: "Study", exam: "Exam prep", paper: "Papers" };
@@ -398,9 +399,9 @@ function nextOf(s: LibrarySession, today: string | null): { label: string; title
       meta: s.exam?.answered ? [`${s.exam.answered} practice answers`, `${Math.round((s.exam.accuracy ?? 0) * 100)}% correct`] : ["practise questions from your notes"],
     };
   }
-  const paper = s.paper?.papers.find((p) => p.done < p.target);
-  if (paper) return { label: "Next", title: paper.title, meta: [`pass ${Math.min(3, paper.done + 1)} of ${paper.target}`] };
-  return s.paper?.total ? { label: "Papers", title: "Every paper read to its target pass", meta: [] } : { label: "Next", title: "Add papers by arXiv ID, DOI or title", meta: [] };
+  const paper = s.paper?.papers.find((p) => p.status !== "read");
+  if (paper) return { label: "Next", title: paper.title, meta: [STATUS_LABEL[paper.status]] };
+  return s.paper?.total ? { label: "Papers", title: "Every paper read", meta: [`${s.paper.total} papers`] } : { label: "Next", title: "Add papers by arXiv ID, DOI or title", meta: [] };
 }
 
 // Where you left off: the session you touched last, the next step in it,
@@ -545,21 +546,19 @@ function TodayCard({ sessions, today }: { sessions: LibrarySession[]; today: str
   );
 }
 
-// Each paper as three small cells, one per pass: filled for a pass done, an
-// outline for one still to do, nothing past the pass it needs.
-function PassCells({ papers }: { papers: { title: string; target: number; done: number }[] }) {
-  const SHOW = 10;
+// Each paper as a crisp status dot: solid ink = read, Confu yellow = reading, outline = to read.
+function PaperDots({ papers }: { papers: { title: string; status: PaperStatus }[] }) {
+  const SHOW = 14;
   return (
-    <div className="flex flex-wrap items-center gap-1.5" role="img" aria-label={papers.map((p) => `${p.title}: ${Math.min(p.done, 3)} of ${p.target} passes`).join("; ")}>
+    <div className="flex flex-wrap items-center gap-1.5" role="img" aria-label={papers.map((p) => `${p.title}: ${STATUS_LABEL[p.status]}`).join("; ")}>
       {papers.slice(0, SHOW).map((p, i) => (
-        <span key={i} title={`${p.title}: pass ${Math.min(p.done, 3)} of ${p.target}`} className="flex gap-px">
-          {[1, 2, 3].map((n) => (
-            <span
-              key={n}
-              className={`h-2.5 w-1.5 rounded-[1px] ${n <= p.done ? "bg-ink" : n <= p.target ? "border border-ink/40" : "border border-dashed border-ink/15"}`}
-            />
-          ))}
-        </span>
+        <span
+          key={i}
+          title={`${p.title} · ${STATUS_LABEL[p.status]}`}
+          className={`size-2.5 rounded-full ${
+            p.status === "read" ? "bg-ink" : p.status === "reading" ? "border border-ink bg-brand" : "border border-ink/35 bg-transparent"
+          }`}
+        />
       ))}
       {papers.length > SHOW && <span className="font-mono text-xs text-muted">+{papers.length - SHOW}</span>}
     </div>
@@ -654,8 +653,8 @@ function SessionCard({ s, today, pinned = false, onPin }: { s: LibrarySession; t
         )}
         {s.kind === "paper" && s.paper && (
           <>
-            {s.paper.total > 0 && <PassCells papers={s.paper.papers} />}
-            <Footer left={s.paper.total ? `${s.paper.done} of ${s.paper.total} read to their target pass` : "Add papers to start"} right={ago(s.updatedAt)} />
+            {s.paper.total > 0 && <PaperDots papers={s.paper.papers} />}
+            <Footer left={s.paper.total ? `${s.paper.done} of ${s.paper.total} read` : "Add papers to start"} right={ago(s.updatedAt)} />
           </>
         )}
       </div>

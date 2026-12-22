@@ -8,8 +8,8 @@ export const maxDuration = 60;
 
 const Body = z.object({ sessionId: z.uuid() });
 
-// Study sessions: find which PDFs are research papers, so they get the
-// three passes without being marked by hand. A PDF counts as a paper when
+// Study sessions: find which PDFs are research papers, so they get Paper
+// X-Ray and live citation peek without being marked by hand. A PDF counts as a paper when
 //   - its first page carries an arXiv stamp ("arXiv:2402.03300v3"), or
 //   - Semantic Scholar / OpenAlex know a paper whose whole title is on its
 //     first page (or matches its file name), and it has an abstract, or

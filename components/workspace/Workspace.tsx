@@ -10,7 +10,9 @@ import { harnessById } from "@/lib/harnesses";
 import { HarnessBar } from "@/components/workspace/HarnessBar";
 import { hashText } from "@/lib/hash";
 import type { KeyInfo } from "@/lib/groq-keys";
-import { emptyReview, isPaperDoc, type PaperReview } from "@/lib/paper";
+import { emptyReview, isPaperDoc, paperStatus, statusPatch, type PaperReview, type PaperXRay } from "@/lib/paper";
+import type { PaperIndex } from "@/lib/pdf/paper-index";
+import type { StickyPin } from "@/components/pdf/StickyPins";
 import { daysUntil, type Attempt } from "@/lib/exam";
 import { useExamPractice } from "@/components/exam/useExamPractice";
 import { addPaperFromMeta, type PaperMeta } from "@/lib/pdf/add-paper";
@@ -24,14 +26,15 @@ import { AddPaperDialog } from "@/components/paper/AddPaperDialog";
 import { AddMaterialDialog, type ImportedFile } from "@/components/import/AddMaterialDialog";
 import { ConvertFiles } from "@/components/import/ConvertFiles";
 import { needsConversion } from "@/lib/import/drive";
-import { openRecommendPapers, RecommendPapers } from "@/components/paper/RecommendDialog";
+import { RecommendPapers } from "@/components/paper/RecommendDialog";
 import { PaperCard } from "@/components/paper/PaperCard";
 import { PackSources, PendingSourceCard, pendingSource } from "@/components/packs/PackSources";
 import { ExplainBack } from "@/components/workspace/ExplainBack";
 import { PagePins } from "@/components/workspace/PagePins";
 import { LiteratureMap } from "@/components/paper/LiteratureMap";
 import { exportBibtex, PaperTools } from "@/components/paper/PaperTools";
-import type { PaperTool } from "@/components/paper/PassesPanel";
+import type { PaperTool } from "@/components/paper/PaperPanel";
+import { QuickPaperStart } from "@/components/paper/QuickPaperStart";
 import { addLater, removeLater, useLater, type GoalHint, type GoalLink, type GoalPaper } from "@/lib/goal-later";
 import { lecturePdf } from "@/lib/import/fetch-client";
 import { assignDueDates, currentTopic, toISODate } from "@/lib/schedule";
@@ -46,6 +49,7 @@ import {
   type Highlight,
   type LearnerMemory,
   type PlanTopic,
+  type Rect,
   type SavedAnswer,
   type SessionDoc,
   type SessionKind,
@@ -86,7 +90,7 @@ type Props = {
   // Regular users bring their own Groq key; admins use the server's.
   needsKey: boolean;
   initialKey: KeyInfo | null;
-  // Paper sessions: three-pass notes per paper.
+  // Paper sessions: reading status & scratchpad notes per paper.
   initialReviews: PaperReview[];
   // Exam sessions: past practice answers.
   initialAttempts: Attempt[];
@@ -117,7 +121,7 @@ const LAYOUT_KEY = "confu:layout";
 type Layout = { tutor: number; sheet: number; tutorOpen: boolean; pinned: boolean };
 const DEFAULT_LAYOUT: Layout = { tutor: 400, sheet: 440, tutorOpen: true, pinned: false };
 const TUTOR_RAIL = 40; // the folded tutor (w-10): its icon and name, on end
-const TOOL_RAIL = 0; // the tool bar floats over the reader, so it takes no width
+const TOOL_RAIL = 72; // the slim tool rail on the right edge (w-[4.5rem])
 const READER_MIN = 440; // a tool is only pinned beside the reader if this much is left for it
 const SHEET_MIN = 340;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -168,8 +172,14 @@ export function Workspace({
   const [goTo, setGoTo] = useState<{ page: number; n: number } | null>(null);
   const isPaper = session.kind === "paper";
   const isExam = session.kind === "exam";
-  // The Papers tool: one paper's passes, or (false) just the reading list.
-  const [passesOpen, setPassesOpen] = useState(false);
+  // The Papers X-Ray tool: one paper's X-Ray brief/elements/notation, or (false) the reading deck.
+  const [paperOpen, setPaperOpen] = useState(true);
+  const [paperIndexState, setPaperIndexState] = useState<{
+    docId: string;
+    index: PaperIndex;
+    renderCrop: (page: number, rect: Rect) => Promise<string | null>;
+  } | null>(null);
+  const [externalPin, setExternalPin] = useState<{ pin: StickyPin; n: number } | null>(null);
   const practice = useExamPractice(session.id, initialAttempts);
   const [examDate, setExamDate] = useState(session.examDate);
   const [citeMode, setCiteModeOn] = useState(session.citeMode === true);
@@ -234,10 +244,9 @@ export function Workspace({
       return next;
     });
   }, []);
-  // The tool that's out. A new session opens on what it needs first: the goal,
-  // the research question, or practice.
+  // The tool that's out. In paper sessions the paper (or QuickPaperStart) leads immediately.
   const [tool, setTool] = useState<ToolTab | null>(() =>
-    isExam ? (initialAttempts.length ? null : "practice") : isPaper ? (session.researchGoal ? null : "passes") : initialPlan ? null : "plan",
+    isExam ? (initialAttempts.length ? null : "practice") : isPaper ? null : initialPlan ? null : "plan",
   );
   // The last tool out stays mounted (hidden) after it's put away, so a half-
   // written answer or a scrolled list is still there when it comes back.
@@ -507,7 +516,7 @@ export function Workspace({
       const userId = `local-u-${Date.now()}`;
       const replyId = `local-a-${Date.now()}`;
       const where = req.selection ?? req.figure ?? (activeDoc ? { page, documentId: activeDoc.id } : null);
-      const citing = multi && !req.action.startsWith("pass") ? citeIds : [];
+      const citing = multi ? citeIds : [];
       const content = displayUserTurn({
         action: req.action,
         message: req.message,
@@ -950,12 +959,24 @@ export function Workspace({
     [docs, loadDoc, session.id, supabase],
   );
 
-  // Where a newly added PDF went: Files, not a tab.
-  const addedToFiles = useCallback((added: SessionDoc[]) => {
-    if (!added.length) return added;
-    toast(`${added.length === 1 ? `“${added[0].title.slice(0, 60)}” is` : `${added.length} files are`} in Files. Open ${added.length === 1 ? "it" : "one"} there to read.`);
-    return added;
-  }, []);
+  // Where a newly added PDF went: in paper sessions open the first new paper
+  // right away if nothing is open; otherwise keep it in Files.
+  const addedToFiles = useCallback(
+    (added: SessionDoc[]) => {
+      if (!added.length) return added;
+      if (isPaper) {
+        const first = added[0];
+        openTab(session.id, first.id, [...docIds.current, ...added.map((d) => d.id)]);
+        setGoTo(null);
+        setActiveDocId(first.id);
+        setPaperOpen(true);
+        return added;
+      }
+      toast(`${added.length === 1 ? `“${added[0].title.slice(0, 60)}” is` : `${added.length} files are`} in Files. Open ${added.length === 1 ? "it" : "one"} there to read.`);
+      return added;
+    },
+    [isPaper, session.id],
+  );
 
   // Slides and Word files are turned into PDFs through Google first (ConvertFiles).
   const [converting, setConverting] = useState<File[] | null>(null);
@@ -1060,7 +1081,7 @@ export function Workspace({
         ),
       );
       if (skipped.length) {
-        toast(`Added without a PDF (abstract only):\n${skipped.join("\n")}\n\nYou can still do a first pass, and the tutor can look these up. Upload the PDF later for a deeper read.`);
+        toast(`Added without a PDF (abstract only):\n${skipped.join("\n")}\n\nYou can still X-Ray and chat with these papers. Attach the PDF later for the full reader.`);
       }
       return added;
     },
@@ -1217,11 +1238,16 @@ export function Workspace({
     [session.id, supabase],
   );
 
-  // Study sessions can hold papers too: they get the three passes.
+  // Study sessions can hold papers too: they get Paper X-Ray & live citation peek.
   const paperIds = useMemo(
     () => new Set(isExam ? [] : docs.filter((d) => isPaper || isPaperDoc(d, storedReviews)).map((d) => d.id)),
     [docs, isExam, isPaper, storedReviews],
   );
+  // Gently promote an unread paper to "Reading" once the reader scrolls past page 1.
+  useEffect(() => {
+    if (!activeId || page < 2 || (!isPaper && !paperIds.has(activeId))) return;
+    if (paperStatus(storedReviews[activeId]) === "unread") updateReview(activeId, statusPatch("reading"));
+  }, [activeId, isPaper, page, paperIds, storedReviews, updateReview]);
   // Papers added through the paper search (or the goal and plan) are papers;
   // the rest are recognised automatically (see /api/paper/detect).
   const markPaper = useCallback((docId: string) => updateReview(docId, {}), [updateReview]);
@@ -1246,8 +1272,8 @@ export function Workspace({
         for (const p of papers) updateReview(p.id, {}, false);
         toast(
           papers.length === 1
-            ? `“${papers[0].title}” is a research paper. Open it to read it with the three passes.`
-            : `Found ${papers.length} research papers. Open one to read it with the three passes.`,
+            ? `“${papers[0].title}” is a research paper. Open Paper X-Ray for its brief, notation & live citation peek.`
+            : `Found ${papers.length} research papers. Open one for Paper X-Ray & live citation peek.`,
         );
       } catch {}
     }, 1500);
@@ -1259,20 +1285,28 @@ export function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detectKey]);
 
-  // Opening a paper in a study session switches a tool that's out to its
-  // passes (it doesn't slide one out over the page you asked to read);
+  // Opening a paper in a study session switches a tool that's out to Paper X-Ray;
   // leaving the papers switches back to the plan.
   const openDocTab = useCallback(
     (docId: string) => {
       selectDoc(docId);
-      if (isPaper || isExam) return;
+      if (isPaper) {
+        setPaperOpen(true);
+        return;
+      }
+      if (isExam) return;
       if (paperIds.has(docId)) {
-        setPassesOpen(true);
-        setTool((t) => (t ? "passes" : t));
-      } else setTool((t) => (t === "passes" ? (plan ? "plan" : null) : t));
+        setPaperOpen(true);
+        setTool((t) => (t ? "papers" : t));
+      } else setTool((t) => (t === "papers" ? (plan ? "plan" : null) : t));
     },
     [isExam, isPaper, paperIds, plan, selectDoc],
   );
+
+  // Cache freshly generated Paper X-Ray in local doc state immediately.
+  const onXRaySaved = useCallback((docId: string, xray: PaperXRay) => {
+    setDocs((list) => list.map((d) => (d.id === docId ? { ...d, meta: { ...d.meta, xray } } : d)));
+  }, []);
 
   // The literature map and the paper tools (BibTeX, Zotero, related work, compare).
   const [mapOpen, setMapOpen] = useState(false);
@@ -1280,30 +1314,41 @@ export function Workspace({
   const paperDocs = useMemo(() => docs.filter((d) => paperIds.has(d.id)), [docs, paperIds]);
 
   // Uploaded through "Add paper" in a study session: mark them as papers,
-  // and show them in Papers.
+  // and open Paper X-Ray.
   const addPaperPdfs = useCallback(
     async (files: File[]) => {
       const added = await addPdfs(files);
       if (isPaper || !added.length) return;
       for (const d of added) markPaper(d.id);
-      openTool("passes");
+      setPaperOpen(true);
+      openTool("papers");
     },
     [addPdfs, isPaper, markPaper, openTool],
   );
 
-  // Papers found by arXiv ID, DOI, title, Zotero or a suggestion. In a study
-  // session they're marked as papers (some have no DOI or arXiv ID to tell).
-  // `reveal`: show them in Papers. Not for papers added in the background
-  // (from the goal or the plan): nothing slides out unasked.
+  // Papers found by arXiv ID, DOI, title, Zotero, inline citation peek, or a suggestion.
   const addPaperMetas = useCallback(
     async (papers: PaperMeta[], reveal = true) => {
       const added = await addPapers(papers);
-      if (isPaper || !added.length) return added;
+      if (!added.length) return added;
+      if (isPaper) {
+        if (reveal) {
+          const first = added[0];
+          openTab(session.id, first.id, [...docIds.current, ...added.map((d) => d.id)]);
+          setGoTo(null);
+          setActiveDocId(first.id);
+          setPaperOpen(true);
+        }
+        return added;
+      }
       for (const d of added) markPaper(d.id);
-      if (reveal) openTool("passes");
+      if (reveal) {
+        setPaperOpen(true);
+        openTool("papers");
+      }
       return added;
     },
-    [addPapers, isPaper, markPaper, openTool],
+    [addPapers, isPaper, markPaper, openTool, session.id],
   );
 
   // What the goal names that isn't in the session yet: the "To add" tab.
@@ -1590,7 +1635,7 @@ export function Workspace({
               }
             : undefined,
         "/": writeToTutor,
-        p: () => toggleTool(isExam ? "practice" : isPaper ? "passes" : "plan"),
+        p: () => toggleTool(isExam ? "practice" : isPaper ? "papers" : "plan"),
         f: () => toggleTool("files"),
         h: isExam && !saved.length ? undefined : () => toggleTool("highlights"),
         // A floating tool; a pinned one stays until it's closed.
@@ -1737,15 +1782,23 @@ export function Workspace({
       activeDocId: activeDoc?.id ?? null,
       onSelectDoc: selectDoc,
       onUpdate: updateReview,
+      onXRaySaved,
       onResearchGoal: saveResearchGoal,
       fetching: uploadStatus,
       paperIds,
       onMarkPaper: markPaper,
       onAddPapers: () => setAddPaperOpen(true),
+      onAddPaperMeta: async (paper) => {
+        await addPaperMetas([paper], false);
+        toast(`Added “${paper.title.slice(0, 60)}” to this session.`);
+      },
       studyGoal: plan ? plan.goal_title || plan.goal : "",
       onOpenMap: () => setMapOpen(true),
-      passesOpen,
-      onPassesOpen: setPassesOpen,
+      paperOpen,
+      onPaperOpen: setPaperOpen,
+      paperIndex: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.index : null,
+      renderCrop: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.renderCrop : null,
+      onPinToViewer: (pin) => setExternalPin((prev) => ({ pin, n: (prev?.n ?? 0) + 1 })),
       onTool: (t) => (t === "bibtex" ? exportBibtex(paperDocs, session.title) : setPaperTool(t)),
     },
     exam: { practice, examDate, onExamDate: saveExamDate },
@@ -1773,7 +1826,7 @@ export function Workspace({
   };
 
   const sections = toolSections(panelProps);
-  const sectionOf = (id: ToolTab): Section => sections.find((s) => s.id === id) ?? { id, label: id === "passes" ? "Papers" : "Tool", hint: "" };
+  const sectionOf = (id: ToolTab): Section => sections.find((s) => s.id === id) ?? { id, label: id === "papers" ? "X-Ray" : "Tool", hint: "" };
 
   // This session's tools and actions, in the Go to… palette (Ctrl/Cmd+K).
   useEffect(() => {
@@ -1932,9 +1985,8 @@ export function Workspace({
               isPaper || isExam
                 ? undefined
                 : () => {
-                    // Its passes, beside the PDF.
-                    setPassesOpen(true);
-                    openTool("passes");
+                    setPaperOpen(true);
+                    openTool("papers");
                   }
             }
           />
@@ -1955,6 +2007,20 @@ export function Workspace({
                 highlights={docHighlights}
                 busy={Boolean(busy)}
                 focusMode={focusMode}
+                isPaper={isPaper || paperIds.has(activeDoc.id)}
+                xray={activeDoc.meta.xray ?? null}
+                paperStatus={paperStatus(reviews[activeDoc.id])}
+                onMarkRead={() => {
+                  updateReview(activeDoc.id, statusPatch("read"));
+                  toast(`Marked “${activeDoc.title.slice(0, 50)}” as read.`);
+                }}
+                onPaperIndex={(index, renderCrop) => setPaperIndexState({ docId: activeDoc.id, index, renderCrop })}
+                externalPin={externalPin}
+                onAddPaper={async (paper) => {
+                  await addPaperMetas([paper], false);
+                  toast(`Added “${paper.title.slice(0, 60)}” to this session.`);
+                }}
+                onAskPaperPrompt={(message, action = "chat") => void send({ action, message })}
                 onToggleFocus={toggleFocus}
                 onPageChange={onPageChange}
                 onLoaded={viewerLoaded}
@@ -1977,30 +2043,38 @@ export function Workspace({
                   Open Files
                 </button>
               </div>
+            ) : isPaper ? (
+              <QuickPaperStart
+                busy={Boolean(uploadStatus)}
+                onAddPapers={(papers) => void addPaperMetas(papers)}
+                onUploadFiles={(files) => void addPaperPdfs(files)}
+                onOpenSearch={(q) => {
+                  setGoalSearch(null);
+                  setPaperQuery(q ?? null);
+                  setAddPaperOpen(true);
+                }}
+                onOpenZotero={() => {
+                  setMaterialStart(null);
+                  setAddMaterialOpen(true);
+                }}
+              />
             ) : (
               <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">
-                <p className="font-serif text-2xl">{isPaper ? "No papers yet" : "Nothing in this session yet"}</p>
+                <p className="font-serif text-2xl">Nothing in this session yet</p>
                 <p className="max-w-sm text-sm text-muted">
-                  {isPaper
-                    ? "Add papers by arXiv ID, DOI, link or title. No PDF needed."
-                    : "Add PDFs, slides, Word docs, web pages saved as PDFs, YouTube lectures, Google Drive or Zotero. The tutor still works from your goal meanwhile."}
+                  Add PDFs, slides, Word docs, web pages saved as PDFs, YouTube lectures, Google Drive or Zotero. The tutor still works from your goal meanwhile.
                 </p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2">
                   <button
-                    onClick={isPaper ? () => setAddPaperOpen(true) : () => setAddMaterialOpen(true)}
+                    onClick={() => setAddMaterialOpen(true)}
                     className="rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition hover:-translate-y-px hover:shadow-hard-sm"
                   >
-                    {isPaper ? "+ Add papers" : "+ Add material"}
+                    + Add material
                   </button>
-                  {isPaper && (
-                    <button onClick={openRecommendPapers} className="rounded-lg border border-ink bg-panel px-4 py-2 text-sm font-medium transition hover:-translate-y-px hover:shadow-hard-sm">
-                      Suggest papers for my goal
-                    </button>
-                  )}
                 </div>
               </div>
             )}
-            {activeDoc?.hasPdf && (
+            {!isPaper && activeDoc?.hasPdf && (
               <PagePins
                 sessionId={session.id}
                 documentId={activeDoc.id}
@@ -2047,7 +2121,6 @@ export function Workspace({
             </div>
           </aside>
         )}
-        {wide && <ToolRail sections={sections} active={tool} hidden={tutorFullShown} onPick={(id) => (tool === id ? setTool(null) : openTool(id))} />}
         {/* Phones: the tutor and tools are a sheet over the page, so the page stays visible. */}
         {!wide && mobileShown !== "pdf" && (
           <div className="absolute inset-x-0 bottom-0 z-30 flex h-[62%] flex-col rounded-t-2xl border border-b-0 border-ink bg-panel shadow-hard">

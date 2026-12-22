@@ -1,6 +1,6 @@
 # Confu
 
-An AI tutor that works from your own material. Study toward a goal with a phased plan, prepare for an exam with practice questions written from your notes, or read research papers in three passes. It's grounded in your PDFs and remembers your progress.
+An AI tutor that works from your own material. Study toward a goal with a phased plan, prepare for an exam with practice questions written from your notes, or dissect research papers with live citation & equation peek, sticky pins, and Paper X-Ray. It's grounded in your PDFs and remembers your progress.
 
 ## Setup
 
@@ -43,7 +43,7 @@ After that, users request Pro from **Settings → Plan**, and you approve them (
 | Memory: updated after each exchange, feeds every prompt and topic mastery | `lib/tutor/memory.ts` |
 | Figures: captured region → vision model notes → stored as context | `app/api/figure`, `components/pdf/PdfViewer.tsx` |
 | Exam prep: questions from your notes, strict marking, weak topics | `app/api/exam`, `lib/tutor/exam-ai.ts`, `components/exam` |
-| Papers: arXiv/DOI lookup, triage, Keshav's three passes, literature search | `app/api/paper`, `lib/scholar.ts`, `lib/tutor/paper-*.ts`, `components/paper` |
+| Papers: arXiv/DOI lookup, live citation & equation peek, sticky pins, Paper X-Ray & notation decoder, literature map | `app/api/paper`, `lib/scholar.ts`, `lib/pdf/paper-index.ts`, `lib/tutor/paper-*.ts`, `components/paper` |
 | Plans and keys: Free (own key) vs Pro (key pool with failover) | `lib/plans.ts`, `lib/ai-access.ts`, `lib/groq-pool.ts`, `lib/groq-keys.ts` |
 | Usage meter: tokens per key and model, Groq's limits, freshness | `lib/usage.ts`, `lib/usage-summary.ts`, `lib/usage-probe.ts` |
 | Settings: profile, security, plan, key, usage, export, delete account | `app/settings`, `components/settings`, `app/api/export` |

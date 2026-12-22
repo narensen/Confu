@@ -21,7 +21,7 @@ export function LibraryMap() {
       supabase.from("study_sessions").select("kind, title").eq("id", sessionId).single(),
     ]);
     const res = await addPaperFromMeta(supabase, { userId: auth.user.id, sessionId, position: (last?.position ?? -1) + 1, paper, onStatus: () => {} });
-    // In a study session it's read as a paper, with the three passes.
+    // In a study session it's marked as a paper for Paper X-Ray.
     if (target?.kind === "study") await supabase.from("paper_reviews").upsert({ document_id: res.id, session_id: sessionId }, { onConflict: "document_id" });
     toast(`Added to “${target?.title ?? "your session"}”${res.hasPdf ? "" : " (abstract only: no open PDF)"}.`);
   }

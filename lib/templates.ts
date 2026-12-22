@@ -248,7 +248,7 @@ export const TEMPLATES: Template[] = [
     title: "Ten landmark AI papers",
     tagline: "The papers modern AI is built on, read the researcher's way.",
     description:
-      "Read the papers modern AI is built on, from Adam and ResNet to Attention Is All You Need, BERT, GPT-3 and the scaling laws, with the three-pass method: know which deserve a deep read and what each one changed.",
+      "Read the papers modern AI is built on, from Adam and ResNet to Attention Is All You Need, BERT, GPT-3 and the scaling laws — with Paper X-Ray briefs, notation decoding, and live citation peek.",
     kind: "paper",
     level: "intermediate",
     weeks: 5,

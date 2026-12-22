@@ -1,0 +1,164 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components/ui";
+import { JSON_HEADERS } from "@/lib/ai-errors";
+import type { PaperMeta } from "@/lib/pdf/add-paper";
+import { openRecommendPapers } from "./RecommendDialog";
+
+// Direct, zero-friction landing canvas inside an empty paper session:
+// paste an arXiv ID/URL, DOI, title, or drop PDFs straight onto the reader.
+export function QuickPaperStart({
+  busy,
+  onAddPapers,
+  onUploadFiles,
+  onOpenSearch,
+  onOpenZotero,
+}: {
+  busy: boolean;
+  onAddPapers: (papers: PaperMeta[]) => void;
+  onUploadFiles: (files: File[]) => void;
+  onOpenSearch: (query?: string) => void;
+  onOpenZotero: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [looking, setLooking] = useState(false);
+  const [results, setResults] = useState<PaperMeta[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const q = query.trim();
+    if (q.length < 2 || looking || busy) return;
+    setLooking(true);
+    setError(null);
+    setResults(null);
+    try {
+      const res = await fetch("/api/paper/resolve", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ query: q }),
+      });
+      const json = (await res.json()) as { mode?: "single" | "batch" | "search"; results?: { paper: PaperMeta | null }[]; error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Couldn't find that paper.");
+      const papers = (json.results ?? []).map((r) => r.paper).filter((p): p is PaperMeta => Boolean(p));
+      if (!papers.length) {
+        setError("Nothing matched. Try an arXiv ID (e.g. 1706.03762), a DOI, or a full title.");
+        return;
+      }
+      // Exact identifier (arXiv ID, DOI, PDF URL) -> fetch & open immediately!
+      if (json.mode !== "search" || papers.length === 1) {
+        onAddPapers(papers);
+        setQuery("");
+        return;
+      }
+      setResults(papers.slice(0, 5));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lookup failed.");
+    } finally {
+      setLooking(false);
+    }
+  }
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const files = Array.from(e.dataTransfer.files).filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+        if (files.length) onUploadFiles(files);
+      }}
+      className={`flex h-full items-center justify-center overflow-y-auto bg-viewer px-5 py-10 transition-colors ${over ? "bg-brand-faint" : ""}`}
+    >
+      <div className="animate-enter w-full max-w-xl rounded-2xl border border-ink bg-panel p-7 shadow-hard">
+        <Eyebrow>Research reader</Eyebrow>
+        <h2 className="mt-1 font-serif text-3xl leading-tight tracking-tight">Drop a paper, start reading.</h2>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Paste an arXiv ID, link, DOI, or title — or drop a PDF right here. Hover any citation, figure, or equation while you read to peek and pin it without losing your place.
+        </p>
+
+        <form onSubmit={submit} className="mt-5 flex gap-2">
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            disabled={looking || busy}
+            placeholder="1706.03762, https://arxiv.org/abs/…, DOI, or title"
+            aria-label="arXiv ID, DOI, link or paper title"
+            className={`${inputClass} flex-1 font-mono text-[13px]`}
+          />
+          <button disabled={looking || busy || query.trim().length < 2} className={`${buttonClass} shrink-0 px-4`}>
+            {looking ? "Finding…" : "Open"}
+          </button>
+        </form>
+
+        {error && <p className="animate-pop mt-3 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</p>}
+
+        {results && (
+          <ul className="mt-4 divide-y divide-line rounded-xl border border-ink bg-panel">
+            {results.map((p, i) => (
+              <li key={i} className="flex items-start gap-3 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="font-serif text-sm leading-snug font-medium">{p.title}</p>
+                  <p className="mt-0.5 truncate text-xs text-muted">
+                    {[p.authors.slice(0, 3).join(", ") + (p.authors.length > 3 ? " et al." : ""), p.venue, p.year].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddPapers([p]);
+                    setResults(null);
+                    setQuery("");
+                  }}
+                  className="shrink-0 rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-on-ink transition hover:opacity-85"
+                >
+                  Open
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/pdf"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (files.length) onUploadFiles(files);
+            }}
+          />
+          <button type="button" onClick={() => fileInput.current?.click()} disabled={busy} className={`${ghostButtonClass} py-1.5 text-xs`}>
+            Upload PDF
+          </button>
+          <button type="button" onClick={() => openRecommendPapers()} disabled={busy} className={`${ghostButtonClass} py-1.5 text-xs`}>
+            Suggest a reading path
+          </button>
+          <button type="button" onClick={onOpenZotero} disabled={busy} className={`${ghostButtonClass} py-1.5 text-xs`}>
+            Zotero / .bib
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenSearch(query.trim() || undefined)}
+            disabled={busy}
+            className="ml-auto text-xs text-muted underline-offset-4 hover:text-ink hover:underline"
+          >
+            Add several at once →
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -19,7 +19,6 @@ import { PAPER_TOOLS, runPaperTool, type Source } from "@/lib/tutor/tools";
 import { buildSystemPrompt, buildUserInstruction } from "@/lib/tutor/prompts";
 import { TUTOR_ACTIONS, type SavedAnswer } from "@/lib/types";
 import { savedBlock } from "@/lib/tutor/saved";
-import { emptyReview } from "@/lib/paper";
 import { logError } from "@/lib/log";
 
 export const maxDuration = 60;
@@ -45,7 +44,7 @@ const Body = z.object({
 const HISTORY_TURNS = 8;
 
 // Text actions on a selected passage that send it to spaced review.
-const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify"]);
+const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify", "paper_intuition", "paper_math", "paper_critique"]);
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -65,7 +64,8 @@ export async function POST(request: Request) {
 
   const isPaper = state.session.kind === "paper";
   const isExam = state.session.kind === "exam";
-  const citeMode = state.citeMode;
+  // "Find follow-ups" explicitly requests live scholarly search, even if cite-only is on.
+  const citeMode = state.citeMode && action !== "paper_followups";
   // Paper and exam sessions have no topic plan.
   const topic = isPaper || isExam ? null : (state.topics.find((t) => t.id === topicId) ?? currentTopic(state.topics));
   const schedule = state.plan ? scheduleStatus(state.plan, state.topics, toISODate(new Date())) : null;
@@ -102,19 +102,19 @@ export async function POST(request: Request) {
   }
 
   const paperId = sel?.documentId ?? figure?.docId ?? (scope && documentId && !scope.includes(documentId) ? scope[0] : documentId);
-  // In a study session, the pass coaching works on whichever paper is open.
-  const passAction = action.startsWith("pass");
-  const paper = isPaper || passAction ? materials.find((m) => m.id === paperId) : undefined;
-  const review = paper ? (state.reviews.get(paper.id) ?? emptyReview(paper.id)) : undefined;
+  // In a study session, paper actions work on whichever paper is open.
+  const paperAction = action.startsWith("paper_");
+  const paper = isPaper || paperAction ? materials.find((m) => m.id === paperId) : undefined;
+  const focusXRay = paper ? state.xrays.get(paper.id) ?? null : null;
 
-  // Each pass reads different parts of the paper: pass 1 the abstract,
-  // introduction and conclusion; later passes the setup plus whatever matches.
+  // Give paper-level actions the opening (abstract/intro) and conclusion as
+  // grounding alongside the page the researcher is currently reading.
   const extraPages: PageRef[] = [];
-  if (paper && action.startsWith("pass")) {
+  if (paper && paperAction) {
     const n = paper.pageCount;
-    const pages = action === "pass1_check" ? [1, 2, n - 1, n] : action.startsWith("pass2") ? [1] : [1, 2];
+    const pages = action === "paper_critique" ? [1, n - 1, n] : [1, 2];
     for (const p of new Set(pages.filter((x) => x >= 1 && x <= n))) {
-      extraPages.push({ docId: paper.id, page: p, reason: p >= n - 1 && n > 2 ? "end of the paper (conclusion)" : "start of the paper", max: 2200 });
+      extraPages.push({ docId: paper.id, page: p, reason: p >= n - 1 && n > 2 ? "end of the paper (conclusion / limitations)" : "start of the paper", max: 2000 });
     }
   }
 
@@ -123,7 +123,17 @@ export async function POST(request: Request) {
     sel?.text,
     figure?.description?.slice(0, 300),
     action === "teach" || action === "quiz" || action === "diagram" ? `${topic?.title ?? ""} ${topic?.key_concepts.join(" ") ?? ""}` : "",
-    paper && action.startsWith("pass") ? `${paper.title} ${action === "pass2_figures" ? "figure table results experiments" : action.startsWith("pass3") ? "method assumption derivation experiment limitation" : ""}` : "",
+    paper && paperAction
+      ? `${paper.title} ${
+          action === "paper_math"
+            ? "equation theorem lemma proof notation loss objective"
+            : action === "paper_critique"
+              ? "limitation assumption ablation baseline experiment evaluation"
+              : action === "paper_intuition" || action === "paper_feynman"
+                ? "method algorithm contribution intuition"
+                : ""
+        }`
+      : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -175,6 +185,7 @@ export async function POST(request: Request) {
         materials,
         reviews: state.reviews,
         focusDocId: paper?.id ?? null,
+        focusXRay,
         memory: state.memory,
         excerpts,
         figures,
@@ -198,7 +209,7 @@ export async function POST(request: Request) {
       });
   const system = prompt + saved;
   const instruction =
-    ((isPaper || passAction) && buildPaperInstruction(action, paper, review, message)) ||
+    ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message)) ||
     buildUserInstruction({ action, message, materials, selection: sel, topic, figure });
   const multi = materials.length > 1;
   const display = displayUserTurn({
@@ -207,7 +218,7 @@ export async function POST(request: Request) {
     selection: sel,
     figurePage: figure?.page,
     docLabel: multi ? (sel?.label ?? figure?.label) : undefined,
-    topicTitle: isPaper || (passAction && paper) ? paper?.title : topic?.title,
+    topicTitle: isPaper || (paperAction && paper) ? paper?.title : topic?.title,
     citeLabels,
   });
 
@@ -240,9 +251,9 @@ export async function POST(request: Request) {
   if ("error" in access) return access.error;
   const { groq } = access;
 
-  // Paper sessions get tools for finding papers. One tool round, then an
-  // answer: a second hop resends the whole prompt and its reasoning budget.
-  const tools = isPaper && !citeMode ? PAPER_TOOLS : undefined;
+  // Paper sessions (and explicit follow-up searches) get scholarly tools. One
+  // tool round, then an answer: a second hop resends the whole prompt.
+  const tools = (isPaper || action === "paper_followups") && !citeMode ? PAPER_TOOLS : undefined;
   const MAX_TOOL_ROUNDS = 1;
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: system },
