@@ -41,18 +41,18 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# local tooling & python venv
+/.venv/
+/.agents/
+/.gemini/
+
 # marketing assets (videos, audio) stay out of the repo
 marketing/
 audio/
 
 # noise recordings (large); public/noise has the loops made from them
 /assets/noise/
-/supabase
-.turbo
-/apps/desktop
-/apps/web/.next
-/apps/web/node_modules
-packages/ai/node_modules
-packages/app/node_modules
-packages/ui/node_modules
-packages/client/node_modules
+
+# Local Supabase CLI state (migrations and email templates stay tracked)
+/supabase/.temp
+/supabase/.branches

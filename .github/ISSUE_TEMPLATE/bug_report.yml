@@ -1,0 +1,46 @@
+name: Bug report
+description: Something doesn't work the way it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a Paper or Exam session
+        2. Switch to Local AI or highlight a line
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - confu.lol
+        - My own deployment
+        - Running locally
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: AI mode / model (if related to AI answers)
+      placeholder: e.g. Local AI (Qwen3.5 0.8B WebGPU), Ollama, or Groq
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: e.g. Chrome 140 on Linux / macOS / Windows, Safari on iPhone
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or error messages
+      description: Never paste an API key. Confu never asks for one in an issue.

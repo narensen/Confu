@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentFeedback: true,
+    agentUpgrade: "security",
     optimizePackageImports: ["katex", "react-markdown", "gsap", "d3-force", "zod"],
   },
   cacheComponents: true,
