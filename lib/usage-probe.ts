@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getRole, poolUsedLast24h, proDailyTokens, resolveGroq, userKeyRef } from "@/lib/ai-access";
+import { getRole, poolUsedLast24h, resolveGroq, userKeyRef } from "@/lib/ai-access";
 import { MODELS, modelBudget } from "@/lib/groq";
 import { getKeyInfo } from "@/lib/groq-keys";
 import { isHosted } from "@/lib/plans";
@@ -64,7 +64,7 @@ export async function freshUsage(
   return usage ?? null;
 }
 
-// The meter's view. The server's pool is counted by Confu: capped for Pro, not for the owner.
+// The meter's view. The server's pool is counted by Confu, with no cap.
 // Everyone else follows their own key.
 export async function meterUsage(
   supabase: SupabaseClient,
@@ -75,12 +75,11 @@ export async function meterUsage(
   const role = await getRole(supabase, userId);
   if (isHosted(role)) {
     const used24h = await poolUsedLast24h(supabase, userId);
-    const cap = role === "pro" ? proDailyTokens() : null;
     return {
       plan: role === "pro" ? "pro" : "owner",
       status: "ok",
       used24h,
-      dailyLimit: cap,
+      dailyLimit: null,
       dailyLimitEstimated: false,
       checkedAt: new Date().toISOString(),
       blockedSince: null,

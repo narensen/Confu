@@ -4,7 +4,7 @@ import { KEY_ERRORS } from "@/lib/ai-key";
 import { groqClient, type Groq } from "@/lib/groq";
 import { loadKey } from "@/lib/groq-keys";
 import { poolFetch, poolSize } from "@/lib/groq-pool";
-import { isHosted, isOwner, type Role } from "@/lib/plans";
+import { isHosted, type Role } from "@/lib/plans";
 import { createMeter, type Feature, type KeyRef, type Meter } from "@/lib/usage";
 import { logError } from "@/lib/log";
 
@@ -24,8 +24,6 @@ export async function getRole(supabase: SupabaseClient, userId: string): Promise
   const paid = row?.role === "pro" || (row?.pro_until ? Date.parse(row.pro_until) > Date.now() : false);
   return paid && poolSize() > 0 ? "pro" : null;
 }
-
-export const proDailyTokens = () => Number(process.env.PRO_DAILY_TOKENS) || 200_000;
 
 // Tokens this account used on the server's keys in the last 24 hours.
 export async function poolUsedLast24h(supabase: SupabaseClient, userId: string): Promise<number> {
@@ -48,9 +46,8 @@ export async function hasOwnAccess(supabase: SupabaseClient, userId: string, ses
 }
 
 // Decide which Groq key(s) a request runs on.
-//   owner    -> the server's key pool
-//   pro      -> the pool, up to the daily allowance; then their own key if they saved one
-//   everyone -> their own key: the session's if set, else their account key
+//   owner, pro -> the server's key pool
+//   everyone   -> their own key: the session's if set, else their account key
 // The returned meter records usage (and, for own keys, Groq's limits);
 // call meter.flush() once the route's AI work is done.
 export async function resolveGroq(
@@ -60,8 +57,7 @@ export async function resolveGroq(
   feature: Feature,
 ): Promise<{ groq: Groq; meter: Meter } | { error: Response }> {
   const role = await getRole(supabase, userId);
-  const spent = role === "pro" && (await poolUsedLast24h(supabase, userId)) >= proDailyTokens();
-  if (isOwner(role) || (role === "pro" && !spent)) {
+  if (isHosted(role)) {
     if (!poolSize()) return { error: Response.json({ error: "The server's GROQ_API_KEYS aren't configured." }, { status: 500 }) };
     const meter = createMeter(supabase, { userId, sessionId, keyRef: POOL_KEY_REF, feature, baseFetch: poolFetch, trackQuota: false });
     // The pool sets the real key per request; the SDK just needs a placeholder.
@@ -69,14 +65,6 @@ export async function resolveGroq(
   }
 
   const found = await loadKey(supabase, userId, sessionId);
-  if (!found && spent) {
-    return {
-      error: Response.json(
-        { error: "You've used today's Pro allowance. It frees up gradually over the next hours; the free local AI (under Tutors) keeps working meanwhile.", code: "PRO_DAILY_LIMIT" },
-        { status: 429 },
-      ),
-    };
-  }
   if (!found) {
     return {
       error: Response.json({ error: "Add your Groq API key to use the tutor. It's free at console.groq.com.", code: KEY_ERRORS.required }, { status: 428 }),

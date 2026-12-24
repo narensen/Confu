@@ -62,7 +62,7 @@ Everything else in [`.env.example`](.env.example) is optional. Each feature stay
 
 | Feature | Variables |
 | --- | --- |
-| Hosted AI for Pro and owner accounts | `GROQ_API_KEYS`, `PRO_DAILY_TOKENS` |
+| Hosted AI for Pro and owner accounts | `GROQ_API_KEYS` |
 | Better paper search | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` |
 | Google Drive import, and slide and Word conversion | `NEXT_PUBLIC_GOOGLE_*` |
 | Email and browser reminders | `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`, plus `RESEND_API_KEY` and `EMAIL_FROM` for email, or the `VAPID` keys for browser notifications |
@@ -77,8 +77,8 @@ Everything else in [`.env.example`](.env.example) is optional. Each feature stay
 | Role | Plan | AI runs on |
 | --- | --- | --- |
 | `NULL` | Free | The browser's own model, a tool on the student's computer, or their own Groq key |
-| `'pro'` | Pro | The server's `GROQ_API_KEYS`, up to `PRO_DAILY_TOKENS` in a rolling 24 hours, then the student's own key if they saved one |
-| `'admin'` | Owner | The server's `GROQ_API_KEYS`, with no daily cap |
+| `'pro'` | Pro | The server's `GROQ_API_KEYS` |
+| `'admin'` | Owner | The server's `GROQ_API_KEYS` |
 
 To give your local account owner access, run this in the Supabase SQL Editor:
 

@@ -129,7 +129,7 @@ export function SettingsView(d: SettingsData) {
                   !d.plan.pro ? (
                     "You use the AI in your browser, one on your computer, or your own Groq key."
                   ) : d.plan.renews ? (
-                    "Your sessions run on Confu's keys, with a daily allowance. See Usage."
+                    "Your sessions run on Confu's keys. See Usage."
                   ) : d.plan.until ? (
                     <>
                       Until <LocalTime iso={d.plan.until} withTime />. It won&apos;t renew by itself.

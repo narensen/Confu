@@ -8,8 +8,8 @@ export type UsageKey = {
   label: string;
   sessionId: string | null;
   usage: KeyUsage | undefined;
-  // The owner's server pool: counted by Confu, with no cap (cap null).
-  allowance?: { used: number; cap: number | null };
+  // On the server's pool (Pro and the owner): tokens Confu counted in the last 24 hours.
+  poolUsed?: number;
 };
 
 export function UsageSection({ keys, modelLabels }: { keys: UsageKey[]; modelLabels: Record<string, string> }) {
@@ -23,17 +23,17 @@ export function UsageSection({ keys, modelLabels }: { keys: UsageKey[]; modelLab
             <div key={k.keyRef} className="rounded-xl border border-line p-4">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-medium">{k.label}</p>
-                {!k.allowance && <CheckNowButton sessionId={k.sessionId} />}
+                {k.poolUsed === undefined && <CheckNowButton sessionId={k.sessionId} />}
               </div>
 
-              {k.allowance && <Allowance used={k.allowance.used} cap={k.allowance.cap} />}
+              {k.poolUsed !== undefined && <PoolUsage used={k.poolUsed} />}
 
               {!k.usage?.models.length ? (
-                <p className="mt-3 text-sm text-muted">No usage on this {k.allowance ? "plan" : "key"} yet.</p>
+                <p className="mt-3 text-sm text-muted">No usage on this {k.poolUsed !== undefined ? "plan" : "key"} yet.</p>
               ) : (
                 <ul className="mt-4 space-y-4">
                   {k.usage.models.map((m) => (
-                    <ModelRow key={m.model} m={m} label={modelLabels[m.model]} plan={Boolean(k.allowance)} />
+                    <ModelRow key={m.model} m={m} label={modelLabels[m.model]} plan={k.poolUsed !== undefined} />
                   ))}
                 </ul>
               )}
@@ -54,7 +54,7 @@ export function UsageSection({ keys, modelLabels }: { keys: UsageKey[]; modelLab
         </div>
       )}
 
-      {keys.length > 0 && keys.every((k) => k.allowance) ? (
+      {keys.length > 0 && keys.every((k) => k.poolUsed !== undefined) ? (
         <p className="mt-4 text-xs leading-relaxed text-muted">
           Counted by Confu for every request you make on the server&apos;s keys, over a rolling 24 hours.
         </p>
@@ -69,23 +69,11 @@ export function UsageSection({ keys, modelLabels }: { keys: UsageKey[]; modelLab
   );
 }
 
-function Allowance({ used, cap }: { used: number; cap: number | null }) {
-  const share = cap ? Math.min(1, used / cap) : 0;
-  const tone = share >= 1 ? "bg-danger" : share > 0.9 ? "bg-danger" : share > 0.7 ? "bg-warn" : "bg-ink";
+function PoolUsage({ used }: { used: number }) {
   return (
-    <div className="mt-3">
-      <div className="flex items-baseline justify-between gap-3 text-sm">
-        <span>{cap === null ? "No cap (server keys)" : share >= 1 ? "Today's allowance is used up" : `${Math.round((1 - share) * 100)}% of today's allowance left`}</span>
-        <span className="font-mono text-xs text-muted">
-          {formatTokens(used)}
-          {cap ? ` / ${formatTokens(cap)}` : ""} tokens · 24 h
-        </span>
-      </div>
-      {cap !== null && (
-        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-line">
-          <div className={`h-full rounded-full transition-[width] duration-700 ease-fluid ${tone}`} style={{ width: `${share * 100}%` }} />
-        </div>
-      )}
+    <div className="mt-3 flex items-baseline justify-between gap-3 text-sm">
+      <span>Used in the last 24 hours</span>
+      <span className="font-mono text-xs text-muted">{formatTokens(used)} tokens</span>
     </div>
   );
 }

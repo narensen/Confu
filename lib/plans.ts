@@ -1,8 +1,7 @@
 // Who runs on whose AI. Every feature is free; Pro only pays for the AI.
 //   null     Free: the browser's own model, a tool on their computer, or their Groq key
-//   'pro'    Pro, or inside a paid period: the server's GROQ_API_KEYS, up to
-//            PRO_DAILY_TOKENS in a rolling 24 hours
-//   'admin'  whoever runs this deployment: the same keys, no cap. Set by hand
+//   'pro'    Pro, or inside a paid period: the server's GROQ_API_KEYS
+//   'admin'  whoever runs this deployment: the same keys. Set by hand
 //            in the database, never by the app.
 
 export type Role = "admin" | "pro" | null;

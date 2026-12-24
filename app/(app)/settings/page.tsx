@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { SETTINGS_GRID, SettingsView } from "@/components/settings/SettingsView";
 import { Eyebrow } from "@/components/ui";
 import type { UsageKey } from "@/components/usage/UsageSection";
-import { POOL_KEY_REF, proDailyTokens, userKeyRef } from "@/lib/ai-access";
+import { POOL_KEY_REF, userKeyRef } from "@/lib/ai-access";
 import { billingOffer } from "@/lib/billing/config";
 import { getCurrentRole, requireUser } from "@/lib/dal";
 import { getKeyInfo } from "@/lib/groq-keys";
@@ -46,8 +46,8 @@ async function SettingsContent() {
     (o) => ({ id: o.id, sessionId: o.session_id, last4: o.last4, title: o.study_sessions?.title ?? "Untitled session" }),
   );
 
-  // Usage per actual key: the owner runs on the server's pool, Pro on the
-  // pool with a cap, and everyone else on the keys saved now.
+  // Usage per actual key: the owner and Pro run on the server's
+  // pool, and everyone else on the keys saved now.
   const keyList: Omit<UsageKey, "usage">[] =
     owner
       ? [{ keyRef: POOL_KEY_REF, label: "Server keys", sessionId: null }]
@@ -63,7 +63,7 @@ async function SettingsContent() {
     const u = usage.find((x) => x.keyRef === k.keyRef);
     if (k.keyRef !== POOL_KEY_REF) return { ...k, usage: u };
     const used = (u?.models ?? []).reduce((sum, m) => sum + m.used24h, 0);
-    return { ...k, usage: u, allowance: { used, cap: owner ? null : proDailyTokens() } };
+    return { ...k, usage: u, poolUsed: used };
   });
 
   return (

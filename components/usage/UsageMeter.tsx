@@ -74,7 +74,7 @@ export function UsageMeter({ sessionId, keyId, keyLast4, quiet = false }: { sess
     : main.plan === "owner"
       ? `Owner: ${formatTokens(main.used24h)} tokens used on the server's keys in the last 24 h.`
       : main.plan === "pro"
-      ? `Pro: ${formatTokens(main.used24h)} of ${formatTokens(main.dailyLimit ?? 0)} tokens used in the last 24 h.`
+      ? `Pro: ${formatTokens(main.used24h)} tokens used in the last 24 h.`
       : blocked
       ? `Groq refused this key at ${new Date(main.blockedSince!).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} for its daily limit. Re-checking every minute; it frees up gradually.`
       : `${formatTokens(main.used24h)} tokens used here in the last 24 h${main.dailyLimit ? ` of ${main.dailyLimitEstimated ? "~" : ""}${formatTokens(main.dailyLimit)} per day` : ""}. Last checked with Groq ${ago(main.checkedAt)}${stale ? " (may be out of date)" : ""}. See Settings → Usage.`;
