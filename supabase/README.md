@@ -1,6 +1,6 @@
 # Database Setup
 
-`supabase/migrations/` contains the SQL migrations in order (`0001` through `0042`, except `0022` to `0025`, which aren't in this repository yet). Together they create the tables, RLS policies, full-text search functions, sign-up profile trigger, and the private `documents` storage bucket.
+`supabase/migrations/` contains the SQL migrations in order (`0001` through `0042`, except `0022` to `0025`, which aren't in this repository). Together they create the tables, RLS policies, full-text search functions, sign-up profile trigger, and the private `documents` storage bucket.
 
 ## Apply all migrations at once
 

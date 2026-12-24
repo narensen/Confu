@@ -2,7 +2,7 @@
 
 **An open-source AI workspace for reading papers, preparing for exams, and studying from your own PDFs, in any major. The tutor can run free in your browser, with no API key.**
 
-**[Try the demo](https://confu.lol/demo)** (no account), use the hosted version at **[confu.lol](https://confu.lol)**, or [host your own](#self-hosting-setup).
+Use it at **[confu.lol](https://confu.lol)**, or **[try the demo](https://confu.lol/demo)** without an account.
 
 ---
 
@@ -44,40 +44,17 @@ Every study feature is free. Pro only pays for hosted AI.
 
 ---
 
-## Self-Hosting Setup
+## Local development
+
+This setup is for contributing to Confu. Running your own copy as a service isn't supported.
 
 You need [Bun](https://bun.sh) and a free [Supabase](https://supabase.com) project.
 
-1. **Install dependencies:**
-   ```bash
-   bun install
-   ```
-
-2. **Configure environment:**
-   ```bash
-   cp .env.example .env.local
-   ```
-   Fill in `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and a random `KEY_ENCRYPTION_SECRET` (`openssl rand -base64 48`).
-
-3. **Run database migrations:**
-   Apply all files in [`supabase/migrations/`](supabase/migrations/) in order (see [`supabase/README.md`](supabase/README.md)):
-   ```bash
-   for f in supabase/migrations/*.sql; do
-     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
-   done
-   ```
-
-   > **Known gap:** migrations `0022` to `0025` aren't in this repository yet. The rest run without them, but a new database won't have study packs, starting a session from a template, roadmaps, study rooms or the monthly recap.
-
-4. **Configure Supabase Auth URLs:**
-   In **Supabase → Authentication → URL Configuration**, set Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/confirm` to Redirect URLs (plus your production domain when deploying).
-
-   For production, configure custom SMTP under **Authentication → Emails** (Supabase's default sender is heavily rate-limited).
-
-5. **Run locally:**
-   ```bash
-   bun dev
-   ```
+1. Install dependencies with `bun install`.
+2. Copy `.env.example` to `.env.local`, then fill in `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and a random `KEY_ENCRYPTION_SECRET` (`openssl rand -base64 48`).
+3. Apply the files in [`supabase/migrations/`](supabase/migrations/) in order (see [`supabase/README.md`](supabase/README.md)). Migrations `0022` to `0025` aren't in this repository, so study packs, starting a session from a template, roadmaps, study rooms and the monthly recap won't work locally.
+4. In **Supabase → Authentication → URL Configuration**, set the Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/confirm` to Redirect URLs.
+5. Start the app with `bun dev`.
 
 ### Optional settings
 
@@ -89,7 +66,7 @@ Everything else in [`.env.example`](.env.example) is optional. Each feature stay
 | Better paper search | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` |
 | Google Drive import, and slide and Word conversion | `NEXT_PUBLIC_GOOGLE_*` |
 | Email and browser reminders | `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`, plus `RESEND_API_KEY` and `EMAIL_FROM` for email, or the `VAPID` keys for browser notifications |
-| Selling Pro | `DODO_*` (see below) |
+| Pro checkout through Dodo Payments | `DODO_*` |
 
 ---
 
@@ -103,23 +80,12 @@ Everything else in [`.env.example`](.env.example) is optional. Each feature stay
 | `'pro'` | Pro | The server's `GROQ_API_KEYS`, up to `PRO_DAILY_TOKENS` in a rolling 24 hours, then the student's own key if they saved one |
 | `'admin'` | Owner | The server's `GROQ_API_KEYS`, with no daily cap |
 
-Grant yourself owner access once in the Supabase SQL Editor:
+To give your local account owner access, run this in the Supabase SQL Editor:
 
 ```sql
 update public.profiles set role = 'admin'
 where id = (select id from auth.users where email = 'you@example.com');
 ```
-
-### Selling Pro (optional)
-
-Checkout runs through [Dodo Payments](https://dodopayments.com): a monthly subscription, or a one-time 14-day pass.
-
-1. Apply `0042_billing.sql`.
-2. Create the products in Dodo, then set every `DODO_*` variable, `GROQ_API_KEYS` and `SUPABASE_SERVICE_ROLE_KEY`.
-3. In Dodo, add the webhook `https://<your-site>/api/billing/webhook` with the `payment.succeeded` and `subscription.*` events.
-4. Make a test payment in `test_mode` before switching to `live_mode`.
-
-Until all of these are set, no upgrade buttons appear.
 
 ---
 

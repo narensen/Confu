@@ -16,4 +16,4 @@ Include what you found, steps to reproduce, and impact. You'll receive a respons
 
 ## Supported Versions
 
-Only the latest `main` branch is actively supported. Self-hosted deployments should stay up to date with `main`.
+Only the latest `main` branch is actively supported.
