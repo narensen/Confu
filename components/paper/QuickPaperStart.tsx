@@ -75,9 +75,13 @@ export function QuickPaperStart({
         const files = Array.from(e.dataTransfer.files).filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
         if (files.length) onUploadFiles(files);
       }}
-      className={`flex h-full items-center justify-center overflow-y-auto bg-viewer px-5 py-10 transition-colors ${over ? "bg-brand-faint" : ""}`}
+      className={`flex h-full items-center justify-center overflow-y-auto bg-viewer px-5 py-10 transition-colors duration-150 ${over ? "bg-brand-faint" : ""}`}
     >
-      <div className="animate-enter w-full max-w-xl rounded-2xl border border-ink bg-panel p-7 shadow-hard">
+      <div
+        className={`animate-enter w-full max-w-xl rounded-2xl border bg-panel p-7 shadow-hard transition-[transform,border-color] duration-150 ease-[var(--ease-out)] ${
+          over ? "scale-[1.01] border-dashed border-ink" : "border-ink"
+        }`}
+      >
         <Eyebrow>Research reader</Eyebrow>
         <h2 className="mt-1 font-serif text-3xl leading-tight tracking-tight">Drop a paper, start reading.</h2>
         <p className="mt-2 text-sm leading-relaxed text-muted">
@@ -101,31 +105,35 @@ export function QuickPaperStart({
 
         {error && <p className="animate-pop mt-3 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</p>}
 
-        {results && (
-          <ul className="mt-4 divide-y divide-line rounded-xl border border-ink bg-panel">
-            {results.map((p, i) => (
-              <li key={i} className="flex items-start gap-3 px-3.5 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="font-serif text-sm leading-snug font-medium">{p.title}</p>
-                  <p className="mt-0.5 truncate text-xs text-muted">
-                    {[p.authors.slice(0, 3).join(", ") + (p.authors.length > 3 ? " et al." : ""), p.venue, p.year].filter(Boolean).join(" · ")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onAddPapers([p]);
-                    setResults(null);
-                    setQuery("");
-                  }}
-                  className="shrink-0 rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-on-ink transition hover:opacity-85"
-                >
-                  Open
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="disclosure" data-open={Boolean(results?.length)}>
+          <div>
+            {results && results.length > 0 && (
+              <ul className="mt-4 divide-y divide-line rounded-xl border border-ink bg-panel">
+                {results.map((p, i) => (
+                  <li key={i} className="animate-pop flex items-start gap-3 px-3.5 py-2.5" style={{ animationDelay: `${i * 35}ms` }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-serif text-sm leading-snug font-medium">{p.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted">
+                        {[p.authors.slice(0, 3).join(", ") + (p.authors.length > 3 ? " et al." : ""), p.venue, p.year].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddPapers([p]);
+                        setResults(null);
+                        setQuery("");
+                      }}
+                      className="shrink-0 rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-on-ink transition hover:opacity-85 active:scale-[0.97]"
+                    >
+                      Open
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
 
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">
           <input

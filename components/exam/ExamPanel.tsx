@@ -451,8 +451,13 @@ export function ExamPanel({
           </div>
         )}
 
-        {/* 3 crisp tabs */}
-        <div role="tablist" className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-ink/25 bg-paper p-0.5 text-xs">
+        {/* 3 crisp tabs with a continuous, interruptible sliding ink indicator */}
+        <div role="tablist" className="relative mt-3 grid grid-cols-3 rounded-lg border border-ink/25 bg-paper p-0.5 text-xs">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-ink transition-transform duration-200 ease-[var(--ease-out)]"
+            style={{ transform: `translateX(${(tab === "topics" ? 0 : tab === "formulas" ? 1 : 2) * 100}%)` }}
+          />
           {(
             [
               ["topics", "Cram Sheet", null],
@@ -471,8 +476,8 @@ export function ExamPanel({
                   setTab(id);
                   setRapidFlip(false);
                 }}
-                className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition ${
-                  on ? "bg-ink text-on-ink" : "text-muted hover:text-ink"
+                className={`relative z-10 flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors duration-150 ${
+                  on ? "text-on-ink" : "text-muted hover:text-ink"
                 }`}
               >
                 {label}
@@ -1068,11 +1073,13 @@ function RapidFlipDeck({
   const [queue, setQueue] = useState<FlipCard[]>(() => cards);
   const [flipped, setFlipped] = useState(false);
   const [cleared, setCleared] = useState(0);
+  const [turn, setTurn] = useState<{ n: number; dir: "init" | "next" | "retry" }>({ n: 0, dir: "init" });
   const current = queue[0] ?? null;
 
   function mark(gotIt: boolean) {
     if (!current) return;
     setFlipped(false);
+    setTurn((t) => ({ n: t.n + 1, dir: gotIt ? "next" : "retry" }));
     if (gotIt) {
       setCleared((n) => n + 1);
       setQueue((q) => q.slice(1));
@@ -1114,17 +1121,24 @@ function RapidFlipDeck({
 
   if (!current) {
     return (
-      <div className="animate-enter space-y-4 px-5 py-10 text-center">
-        <Eyebrow>Rapid Flip</Eyebrow>
-        <p className="font-serif text-3xl">All {cards.length} locked in.</p>
-        <p className="text-xs text-muted">Every formula, definition, and pitfall in this deck cleared.</p>
-        <div className="flex justify-center gap-2 pt-2">
+      <div className="space-y-4 px-5 py-10 text-center">
+        <div className="animate-pop">
+          <Eyebrow>Rapid Flip</Eyebrow>
+        </div>
+        <p className="animate-pop font-serif text-3xl" style={{ animationDelay: "50ms" }}>
+          All {cards.length} locked in.
+        </p>
+        <p className="animate-pop text-xs text-muted" style={{ animationDelay: "80ms" }}>
+          Every formula, definition, and pitfall in this deck cleared.
+        </p>
+        <div className="animate-pop flex justify-center gap-2 pt-2" style={{ animationDelay: "110ms" }}>
           <button
             type="button"
             onClick={() => {
               setQueue(cards);
               setCleared(0);
               setFlipped(false);
+              setTurn({ n: 0, dir: "init" });
             }}
             className={`${buttonClass} py-1.5 text-xs`}
           >
@@ -1145,14 +1159,19 @@ function RapidFlipDeck({
           {cleared}/{cards.length} cleared · {queue.length} left
         </span>
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-line">
-          <div className="h-full bg-ok transition-[width] duration-300 ease-fluid" style={{ width: `${(cleared / Math.max(1, cards.length)) * 100}%` }} />
+          <div className="h-full bg-ok transition-[width] duration-300 ease-[var(--ease-out)]" style={{ width: `${(cleared / Math.max(1, cards.length)) * 100}%` }} />
         </div>
         <button type="button" onClick={onExit} className="text-muted hover:text-ink">
           Done
         </button>
       </div>
 
-      <div className="rounded-2xl border border-ink bg-panel p-5 shadow-hard-sm">
+      <div
+        key={`${current.id}-${turn.n}`}
+        className={`rounded-2xl border border-ink bg-panel p-5 shadow-hard-sm ${
+          turn.dir === "next" ? "animate-card-next" : turn.dir === "retry" ? "animate-card-retry" : ""
+        }`}
+      >
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className={`rounded px-1.5 py-px font-mono text-[10px] font-medium uppercase ${current.kind === "Formula" ? "bg-ink text-on-ink" : "bg-brand text-ink"}`}>
             {current.kind}

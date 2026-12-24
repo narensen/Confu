@@ -42,6 +42,9 @@
   --on-ink: #ffffff;     /* text and fills on an ink surface (primary buttons) */
   --focus: rgba(13, 13, 12, 0.55); /* subtle neutral ink ring for keyboard navigation */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Dark: chosen in the account menu (data-theme), or the system's setting when
@@ -145,6 +148,9 @@
   --font-mono: var(--font-geist-mono);
   --font-serif: var(--font-newsreader);
   --ease-fluid: var(--ease);
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+  --ease-drawer: var(--ease-drawer);
   --shadow-hard: 3px 3px 0 0 var(--shadow);
   --shadow-hard-sm: 2px 2px 0 0 var(--shadow);
 }
@@ -186,6 +192,13 @@ body {
   background: color-mix(in srgb, var(--panel) 90%, transparent);
   backdrop-filter: blur(16px) saturate(1.4);
   -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-bar {
+    background: var(--panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* The product glimpse beside sign-in. A black slab in either theme. The blur
@@ -252,6 +265,34 @@ body {
   from { opacity: 0; transform: translateY(4px) scale(0.97); }
   to { opacity: 1; transform: none; }
 }
+@keyframes pop-down {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-up {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes card-next {
+  from { opacity: 0; transform: translateX(12px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes card-retry {
+  from { opacity: 0; transform: translateX(-8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes push-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-back {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-fast {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @keyframes slide-in {
   from { opacity: 0; transform: translateX(-20px); }
   to { opacity: 1; transform: none; }
@@ -268,7 +309,14 @@ body {
 }
 
 .animate-enter { animation: enter 0.5s var(--ease) both; }
-.animate-pop { animation: pop 0.2s var(--ease) both; }
+.animate-pop { animation: pop 0.2s var(--ease-out) both; }
+.animate-pop-down { animation: pop-down 0.15s var(--ease-out) both; }
+.animate-pop-up { animation: pop-up 0.15s var(--ease-out) both; }
+.animate-card-next { animation: card-next 0.18s var(--ease-out) both; }
+.animate-card-retry { animation: card-retry 0.18s var(--ease-out) both; }
+.animate-push-in { animation: push-in 0.18s var(--ease-out) both; }
+.animate-pop-back { animation: pop-back 0.18s var(--ease-out) both; }
+.animate-fade-fast { animation: fade-fast 0.14s var(--ease-out) both; }
 .animate-slide-in { animation: slide-in 0.35s var(--ease) both; }
 .animate-fade { animation: fade 0.3s ease both; }
 @keyframes notify-in {
@@ -336,12 +384,34 @@ body {
 
 html { scroll-behavior: smooth; }
 
+/* Reduced motion: drop vestibular slides/springs/scales while preserving
+   gentle, non-vestibular opacity fades that keep state changes legible. */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .animate-pop,
+  .animate-pop-down,
+  .animate-pop-up,
+  .animate-card-next,
+  .animate-card-retry,
+  .animate-push-in,
+  .animate-pop-back,
+  .animate-fade,
+  .animate-fade-fast,
+  .animate-enter {
+    animation-name: fade !important;
+    animation-duration: 150ms !important;
+    animation-timing-function: ease !important;
+  }
+  .disclosure,
+  [data-motion-fade] {
+    transition-property: opacity !important;
+    transition-duration: 160ms !important;
+    transition-timing-function: ease !important;
   }
 }
 /* The same when motion is reduced in Settings → Appearance (lib/motion.ts). */
@@ -352,6 +422,26 @@ html { scroll-behavior: smooth; }
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+:root[data-motion="reduce"] .animate-pop,
+:root[data-motion="reduce"] .animate-pop-down,
+:root[data-motion="reduce"] .animate-pop-up,
+:root[data-motion="reduce"] .animate-card-next,
+:root[data-motion="reduce"] .animate-card-retry,
+:root[data-motion="reduce"] .animate-push-in,
+:root[data-motion="reduce"] .animate-pop-back,
+:root[data-motion="reduce"] .animate-fade,
+:root[data-motion="reduce"] .animate-fade-fast,
+:root[data-motion="reduce"] .animate-enter {
+  animation-name: fade !important;
+  animation-duration: 150ms !important;
+  animation-timing-function: ease !important;
+}
+:root[data-motion="reduce"] .disclosure,
+:root[data-motion="reduce"] [data-motion-fade] {
+  transition-property: opacity !important;
+  transition-duration: 160ms !important;
+  transition-timing-function: ease !important;
 }
 
 /* ---------------------------------------------------------- tutor answers */

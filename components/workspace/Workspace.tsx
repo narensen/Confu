@@ -66,7 +66,7 @@ import { RecallCheck, recallOffered } from "./RecallCheck";
 import { ShortcutsDialog } from "./Shortcuts";
 import type { PlanJob } from "./PlanPanel";
 import { toolSections, TutorPanel, type PanelProps, type Section, type Tab, type ToolTab } from "./TutorPanel";
-import { MobileNav, ResizeHandle, ToolDock, ToolHeader, TutorHeader, TutorRail, type MobileItem } from "./Chrome";
+import { MobileNav, MobileSheet, ResizeHandle, ToolDock, ToolHeader, TutorHeader, TutorRail, type MobileItem } from "./Chrome";
 import { UsageMeter } from "@/components/usage/UsageMeter";
 import { ask, toast } from "@/components/dialogs";
 import { singleKeysOn } from "@/lib/prefs";
@@ -258,6 +258,8 @@ export function Workspace({
   const [lastTool, setLastTool] = useState<ToolTab | null>(tool);
   if (tool && tool !== lastTool) setLastTool(tool);
   const [mobileView, setMobileView] = useState<"pdf" | "tutor" | "tool">(!isExam && !isPaper && !initialPlan ? "tool" : "pdf");
+  const [lastMobilePanel, setLastMobilePanel] = useState<"tutor" | "tool">("tutor");
+  if (mobileView !== "pdf" && mobileView !== lastMobilePanel) setLastMobilePanel(mobileView);
   const openTool = useCallback(
     (t: ToolTab) => {
       showTutorFull(false);
@@ -2282,18 +2284,21 @@ export function Workspace({
             </div>
           </aside>
         )}
-        {/* Phones: the tutor and tools are a sheet over the page, so the page stays visible. */}
-        {!wide && mobileShown !== "pdf" && (
-          <div className="absolute inset-x-0 bottom-0 z-30 flex h-[62%] flex-col rounded-t-2xl border border-b-0 border-ink bg-panel shadow-hard">
-            <button type="button" onClick={() => setMobileView("pdf")} aria-label="Back to the page" className="flex h-8 shrink-0 items-center justify-center">
-              <span aria-hidden className="h-1 w-10 rounded-full bg-ink/40" />
-            </button>
-            {mobileShown === "tutor" ? (
+        {/* Phones: 1:1 draggable, velocity-aware bottom sheet over the PDF so the page stays visible. */}
+        {!wide && (
+          <MobileSheet
+            open={mobileShown !== "pdf"}
+            onClose={() => {
+              if (mobileShown === "tool") setTool(null);
+              setMobileView("pdf");
+            }}
+          >
+            {(mobileShown === "pdf" ? lastMobilePanel : mobileShown) === "tutor" ? (
               <div className="@container flex min-h-0 flex-1 flex-col">{tutor()}</div>
-            ) : tool ? (
+            ) : (tool ?? lastTool) ? (
               <>
                 <ToolHeader
-                  section={sectionOf(tool)}
+                  section={sectionOf((tool ?? lastTool)!)}
                   canPin={false}
                   onClose={() => {
                     setTool(null);
@@ -2301,11 +2306,11 @@ export function Workspace({
                   }}
                 />
                 <div className="@container min-h-0 flex-1 overflow-x-hidden">
-                  <TutorPanel view={tool} {...panelProps} />
+                  <TutorPanel view={(tool ?? lastTool)!} {...panelProps} />
                 </div>
               </>
             ) : null}
-          </div>
+          </MobileSheet>
         )}
         {wide && (
           <ToolDock

@@ -389,6 +389,157 @@ function MobileButton({ it, on, onClick, extra }: { it: MobileItem; on: boolean;
   );
 }
 
+export function MobileSheet({
+  open,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  // Keep mounted briefly during the exit transition so it slides out smoothly along the same bottom axis.
+  const [rendered, setRendered] = useState(open);
+  const [shown, setShown] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    baseY: number;
+    height: number;
+    moved: boolean;
+    samples: { y: number; t: number }[];
+  } | null>(null);
+  const closeTimer = useRef<number | null>(null);
+
+  if (open && !rendered) setRendered(true);
+
+  useEffect(() => {
+    if (closeTimer.current) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    const id = window.requestAnimationFrame(() => setShown(open));
+    if (!open) {
+      closeTimer.current = window.setTimeout(() => setRendered(false), 280);
+    }
+    return () => {
+      window.cancelAnimationFrame(id);
+      if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    };
+  }, [open]);
+
+  if (!rendered) return null;
+
+  // Apple WWDC rubber-banding for upward overshoot past the top boundary.
+  const rubberband = (overshoot: number, dim: number, c = 0.55) => (overshoot * dim * c) / (dim + c * Math.abs(overshoot));
+
+  function readLiveY(el: HTMLDivElement): number {
+    const t = window.getComputedStyle(el).transform;
+    if (!t || t === "none") return 0;
+    try {
+      return new DOMMatrixReadOnly(t).m42;
+    } catch {
+      return 0;
+    }
+  }
+
+  function onHandleDown(e: React.PointerEvent<HTMLButtonElement>) {
+    const sheet = sheetRef.current;
+    if (!sheet || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    // Interrupt any in-flight enter/exit transition cleanly from its live presentation Y.
+    const liveY = Math.max(0, readLiveY(sheet));
+    sheet.style.transition = "none";
+    sheet.style.transform = `translate3d(0, ${liveY}px, 0)`;
+    if (scrimRef.current) scrimRef.current.style.transition = "none";
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      baseY: liveY,
+      height: Math.max(160, sheet.offsetHeight),
+      moved: false,
+      samples: [{ y: e.clientY, t: e.timeStamp }],
+    };
+  }
+
+  function onHandleMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const d = dragRef.current;
+    const sheet = sheetRef.current;
+    if (!d || d.pointerId !== e.pointerId || !sheet) return;
+    const rawDy = e.clientY - d.startY;
+    if (Math.abs(rawDy) > 4) d.moved = true;
+    const rawY = d.baseY + rawDy;
+    const y = rawY < 0 ? -rubberband(-rawY, d.height) : rawY;
+    // Direct transform write during TRACK phase — zero React re-renders per frame.
+    sheet.style.transform = `translate3d(0, ${y}px, 0)`;
+    if (scrimRef.current) {
+      const progress = Math.max(0, Math.min(1, 1 - Math.max(0, y) / d.height));
+      scrimRef.current.style.opacity = String(progress);
+    }
+    const now = e.timeStamp;
+    d.samples.push({ y: e.clientY, t: now });
+    while (d.samples.length > 5 && now - d.samples[0].t > 90) d.samples.shift();
+  }
+
+  function finishDrag(e: React.PointerEvent<HTMLButtonElement>, cancelled = false) {
+    const d = dragRef.current;
+    const sheet = sheetRef.current;
+    if (!d || d.pointerId !== e.pointerId || !sheet) return;
+    dragRef.current = null;
+    const rawY = d.baseY + (e.clientY - d.startY);
+    const first = d.samples[0];
+    const last = d.samples[d.samples.length - 1];
+    const dt = Math.max(1, last.t - first.t);
+    const velocity = (last.y - first.y) / dt; // px/ms
+
+    // Dismiss on downward flick (velocity > 0.11 px/ms with downward movement) OR >35% height, or plain tap on handle.
+    const shouldDismiss = !cancelled && (!d.moved || rawY > d.height * 0.35 || (velocity > 0.11 && rawY > 24));
+    sheet.style.transition = "";
+    sheet.style.transform = "";
+    if (scrimRef.current) {
+      scrimRef.current.style.transition = "";
+      scrimRef.current.style.opacity = "";
+    }
+    if (shouldDismiss) onClose();
+  }
+
+  return (
+    <>
+      <div
+        ref={scrimRef}
+        aria-hidden
+        data-motion-fade=""
+        onClick={onClose}
+        className={`absolute inset-0 z-25 bg-scrim/60 transition-opacity duration-260 ease-[var(--ease-drawer)] ${
+          shown ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
+      <div
+        ref={sheetRef}
+        data-motion-fade=""
+        className={`absolute inset-x-0 bottom-0 z-30 flex h-[64%] flex-col rounded-t-2xl border border-b-0 border-ink bg-panel shadow-hard will-change-transform transition-[transform,opacity] ease-[var(--ease-drawer)] ${
+          shown ? "translate-y-0 opacity-100 duration-360" : "pointer-events-none translate-y-full opacity-0 duration-260"
+        }`}
+      >
+        <button
+          type="button"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={(e) => finishDrag(e, false)}
+          onPointerCancel={(e) => finishDrag(e, true)}
+          aria-label="Drag down or tap to return to the page"
+          className="flex h-11 shrink-0 cursor-grab touch-pan-x items-center justify-center active:cursor-grabbing"
+        >
+          <span aria-hidden className="h-1.5 w-11 rounded-full bg-ink/35 transition-colors hover:bg-ink/55" />
+        </button>
+        {children}
+      </div>
+    </>
+  );
+}
+
 export function MobileNav({ items, active, onPick }: { items: MobileItem[]; active: MobileItem["id"]; onPick: (id: MobileItem["id"]) => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLElement>(null);

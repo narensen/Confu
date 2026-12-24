@@ -1,7 +1,7 @@
 "use client";
 
 import katex from "katex";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
 import {
@@ -73,14 +73,25 @@ function renderLatex(sym: string): string {
 export function PaperPanel(props: Props) {
   const { docs, activeDocId, reviews, inStudy, paperOpen, onPaperOpen } = props;
   const active = docs.find((d) => d.id === activeDocId) ?? (inStudy ? undefined : docs[0]);
+  const [navDir, setNavDir] = useState<"init" | "in" | "back">("init");
+
+  function openSingle(docId?: string) {
+    setNavDir("in");
+    if (docId) props.onSelectDoc(docId);
+    onPaperOpen(true);
+  }
+  function backToList() {
+    setNavDir("back");
+    onPaperOpen(false);
+  }
 
   if (paperOpen && active) {
     return (
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className={`flex h-full flex-col overflow-hidden ${navDir === "in" ? "animate-push-in" : ""}`}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2">
           <button
             type="button"
-            onClick={() => onPaperOpen(false)}
+            onClick={backToList}
             className="text-xs font-medium text-muted transition hover:text-ink"
           >
             ← All papers{docs.length > 1 ? ` (${docs.length})` : ""}
@@ -122,7 +133,11 @@ export function PaperPanel(props: Props) {
     );
   }
 
-  return <PaperListView {...props} active={active} />;
+  return (
+    <div className={`h-full overflow-hidden ${navDir === "back" ? "animate-pop-back" : ""}`}>
+      <PaperListView {...props} active={active} onOpenPaper={openSingle} />
+    </div>
+  );
 }
 
 /* ----------------------------------------------------- single paper view */
@@ -235,8 +250,13 @@ function SinglePaperView({
           </button>
         </div>
 
-        {/* 3 crisp tabs */}
-        <div role="tablist" className="mt-3.5 grid grid-cols-3 gap-1 rounded-lg border border-ink/25 bg-paper p-0.5 text-xs">
+        {/* 3 crisp tabs with a continuous, interruptible sliding ink indicator */}
+        <div role="tablist" className="relative mt-3.5 grid grid-cols-3 rounded-lg border border-ink/25 bg-paper p-0.5 text-xs">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-ink transition-transform duration-200 ease-[var(--ease-out)]"
+            style={{ transform: `translateX(${(tab === "brief" ? 0 : tab === "elements" ? 1 : 2) * 100}%)` }}
+          />
           {(
             [
               ["brief", "X-Ray", null],
@@ -252,8 +272,8 @@ function SinglePaperView({
                 type="button"
                 aria-selected={on}
                 onClick={() => setTab(id)}
-                className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition ${
-                  on ? "bg-ink text-on-ink" : "text-muted hover:text-ink"
+                className={`relative z-10 flex items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 font-medium transition-colors duration-150 ${
+                  on ? "text-on-ink" : "text-muted hover:text-ink"
                 }`}
               >
                 {label}
@@ -561,6 +581,7 @@ function ElementsTab({
   const [filter, setFilter] = useState<ElemKind>("visuals");
   const [refQuery, setRefQuery] = useState("");
   const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [openPreviews, setOpenPreviews] = useState<Record<string, boolean>>({});
   const [loadingCrop, setLoadingCrop] = useState<string | null>(null);
   const [addingRef, setAddingRef] = useState<string | null>(null);
   const [addedRefs, setAddedRefs] = useState<Set<string>>(new Set());
@@ -607,6 +628,15 @@ function ElementsTab({
     } finally {
       setLoadingCrop(null);
     }
+  }
+
+  async function togglePreview(id: string, page: number, rect: Rect) {
+    if (openPreviews[id]) {
+      setOpenPreviews((m) => ({ ...m, [id]: false }));
+      return;
+    }
+    const url = await ensureCrop(id, page, rect);
+    if (url) setOpenPreviews((m) => ({ ...m, [id]: true }));
   }
 
   async function pinVisual(item: PaperVisual | PaperCallout) {
@@ -684,10 +714,11 @@ function ElementsTab({
                   <span className="flex-1" />
                   <button
                     type="button"
-                    onClick={() => void ensureCrop(v.id, v.page, v.rect)}
-                    className="rounded px-1.5 py-0.5 text-muted hover:bg-paper hover:text-ink"
+                    aria-expanded={Boolean(openPreviews[v.id] && previews[v.id])}
+                    onClick={() => void togglePreview(v.id, v.page, v.rect)}
+                    className="rounded px-1.5 py-0.5 text-muted transition hover:bg-paper hover:text-ink"
                   >
-                    {loadingCrop === v.id ? "…" : previews[v.id] ? "Shown" : "Preview"}
+                    {loadingCrop === v.id ? "…" : openPreviews[v.id] && previews[v.id] ? "Hide" : "Preview"}
                   </button>
                   <button
                     type="button"
@@ -705,12 +736,16 @@ function ElementsTab({
                     Explain
                   </button>
                 </div>
-                {previews[v.id] && (
-                  <div className="border-t border-line bg-[#ffffff] p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- local canvas crop */}
-                    <img src={previews[v.id]} alt={v.label} className="mx-auto max-h-48 w-auto max-w-full rounded border border-ink/10 object-contain" />
+                <div className="disclosure" data-open={Boolean(openPreviews[v.id] && previews[v.id])}>
+                  <div>
+                    {previews[v.id] && (
+                      <div className="xray-crop-box border-t border-line bg-[#ffffff] p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- local canvas crop */}
+                        <img src={previews[v.id]} alt={v.label} className="animate-fade-fast mx-auto max-h-48 w-auto max-w-full rounded border border-ink/10 object-contain" />
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
                 <p className="line-clamp-2 border-t border-line/60 px-3 py-2 text-xs leading-relaxed text-muted">{v.caption}</p>
               </li>
             ))}
@@ -733,10 +768,11 @@ function ElementsTab({
                   <span className="flex-1" />
                   <button
                     type="button"
-                    onClick={() => void ensureCrop(eq.id, eq.page, eq.rect)}
-                    className="rounded px-1.5 py-0.5 text-muted hover:bg-paper hover:text-ink"
+                    aria-expanded={Boolean(openPreviews[eq.id] && previews[eq.id])}
+                    onClick={() => void togglePreview(eq.id, eq.page, eq.rect)}
+                    className="rounded px-1.5 py-0.5 text-muted transition hover:bg-paper hover:text-ink"
                   >
-                    {loadingCrop === eq.id ? "…" : previews[eq.id] ? "Shown" : "Preview"}
+                    {loadingCrop === eq.id ? "…" : openPreviews[eq.id] && previews[eq.id] ? "Hide" : "Preview"}
                   </button>
                   <button
                     type="button"
@@ -754,12 +790,16 @@ function ElementsTab({
                     Decode
                   </button>
                 </div>
-                {previews[eq.id] && (
-                  <div className="border-t border-line bg-[#ffffff] p-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- local canvas crop */}
-                    <img src={previews[eq.id]} alt={eq.label} className="mx-auto max-h-36 w-auto max-w-full rounded border border-ink/10 object-contain" />
+                <div className="disclosure" data-open={Boolean(openPreviews[eq.id] && previews[eq.id])}>
+                  <div>
+                    {previews[eq.id] && (
+                      <div className="xray-crop-box border-t border-line bg-[#ffffff] p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- local canvas crop */}
+                        <img src={previews[eq.id]} alt={eq.label} className="animate-fade-fast mx-auto max-h-36 w-auto max-w-full rounded border border-ink/10 object-contain" />
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
               </li>
             ))}
           </ul>
@@ -949,17 +989,25 @@ function NotationTab({
 
 /* ----------------------------------------------------- all papers view */
 
-function PaperListView(props: Props & { active?: SessionDoc }) {
-  const { docs, active, reviews, researchGoal, studyGoal, inStudy, fetching, onSelectDoc, onPaperOpen, onUpdate, onResearchGoal, onAddPapers, onOpenMap, onTool } = props;
+function PaperListView(props: Props & { active?: SessionDoc; onOpenPaper: (docId: string) => void }) {
+  const { docs, active, reviews, researchGoal, studyGoal, inStudy, fetching, onOpenPaper, onUpdate, onResearchGoal, onAddPapers, onOpenMap, onTool } = props;
   const [goalOpen, setGoalOpen] = useState(false);
   const [goal, setGoal] = useState(researchGoal || (inStudy ? (studyGoal ?? "") : ""));
+  const goalInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (goalOpen) {
+      const id = window.setTimeout(() => goalInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [goalOpen]);
 
   const readCount = docs.filter((d) => paperStatus(reviews[d.id]) === "read").length;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto overscroll-contain">
       {/* Compact Research Toolkit Header */}
-      <section className="animate-enter border-b border-ink px-5 pt-5 pb-4">
+      <section className="border-b border-ink px-5 pt-5 pb-4">
         <div className="flex items-baseline justify-between gap-2">
           <Eyebrow>{inStudy ? "Papers in this study" : "Research library"}</Eyebrow>
           {docs.length > 0 && (
@@ -969,46 +1017,48 @@ function PaperListView(props: Props & { active?: SessionDoc }) {
           )}
         </div>
 
-        {/* Optional 1-line research focus */}
-        {!goalOpen ? (
-          <button
-            type="button"
-            onClick={() => setGoalOpen(true)}
-            className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-paper px-3 py-2 text-left text-xs transition hover:border-ink/40"
-          >
-            <span className={`min-w-0 flex-1 truncate ${researchGoal || studyGoal ? "text-ink" : "text-muted"}`}>
-              {researchGoal || studyGoal || "Add a research question or angle (optional)…"}
-            </span>
-            <span className="shrink-0 text-muted">Edit</span>
-          </button>
-        ) : (
-          <div className="mt-2 space-y-2">
-            <textarea
-              autoFocus
-              rows={2}
-              value={goal}
-              maxLength={4000}
-              onChange={(e) => setGoal(e.target.value)}
-              placeholder="e.g. Comparing RL post-training methods for reasoning models"
-              className={`${inputClass} resize-y text-xs leading-relaxed`}
-            />
-            <div className="flex justify-end gap-1.5">
-              <button type="button" onClick={() => setGoalOpen(false)} className="px-2 py-1 text-xs text-muted hover:text-ink">
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onResearchGoal(goal.trim());
-                  setGoalOpen(false);
-                }}
-                className="rounded-md bg-ink px-2.5 py-1 text-xs font-medium text-on-ink"
-              >
-                Save
-              </button>
+        {/* Optional 1-line research focus with smooth disclosure expand/collapse */}
+        <button
+          type="button"
+          aria-expanded={goalOpen}
+          onClick={() => setGoalOpen((v) => !v)}
+          className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-paper px-3 py-2 text-left text-xs transition hover:border-ink/40"
+        >
+          <span className={`min-w-0 flex-1 truncate ${researchGoal || studyGoal ? "text-ink" : "text-muted"}`}>
+            {researchGoal || studyGoal || "Add a research question or angle (optional)…"}
+          </span>
+          <span className="shrink-0 text-muted">{goalOpen ? "Close" : "Edit"}</span>
+        </button>
+        <div className="disclosure" data-open={goalOpen}>
+          <div>
+            <div className="space-y-2 pt-2">
+              <textarea
+                ref={goalInputRef}
+                rows={2}
+                value={goal}
+                maxLength={4000}
+                onChange={(e) => setGoal(e.target.value)}
+                placeholder="e.g. Comparing RL post-training methods for reasoning models"
+                className={`${inputClass} resize-y text-xs leading-relaxed`}
+              />
+              <div className="flex justify-end gap-1.5">
+                <button type="button" onClick={() => setGoalOpen(false)} className="px-2 py-1 text-xs text-muted hover:text-ink">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResearchGoal(goal.trim());
+                    setGoalOpen(false);
+                  }}
+                  className="rounded-md bg-ink px-2.5 py-1 text-xs font-medium text-on-ink"
+                >
+                  Save
+                </button>
+              </div>
             </div>
           </div>
-        )}
+        </div>
 
         {/* High-leverage research tools */}
         <div className="mt-3 flex flex-wrap gap-1.5">
@@ -1068,10 +1118,7 @@ function PaperListView(props: Props & { active?: SessionDoc }) {
                   <div className="flex items-start gap-2.5 px-3 py-2.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        onSelectDoc(d.id);
-                        onPaperOpen(true);
-                      }}
+                      onClick={() => onOpenPaper(d.id)}
                       className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                     >
                       <span className={`mt-0.5 shrink-0 rounded px-1 font-mono text-xs ${selected ? "bg-ink text-on-ink" : "border border-ink/30 text-muted"}`}>

@@ -236,6 +236,9 @@ export function LiteratureMap({
     return c;
   }, [graph]);
   const sel = graph?.nodes.find((n) => n.key === selected) ?? null;
+  const [lastSel, setLastSel] = useState<GraphNode | null>(null);
+  if (sel && sel.key !== lastSel?.key) setLastSel(sel);
+  const shownSel = sel ?? lastSel;
   const hovered = drawn?.nodes.find((n) => n.key === hover?.key) ?? null;
 
   const dialogRef = useModal(!library, () => onClose?.(), { closeOnEscape: false, lockScroll: false });
@@ -305,7 +308,7 @@ export function LiteratureMap({
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <div ref={frame} className="relative min-w-0 flex-1 bg-paper/40">
             {loading ? (
               <div role="status" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
@@ -454,24 +457,34 @@ export function LiteratureMap({
             )}
           </div>
 
-          {sel && (
-            <Detail
-              key={sel.key}
-              node={sel}
-              inSession={sel.kind === "session"}
-              added={added.has(sel.key)}
-              sessions={library ? sessions : undefined}
-              onClose={() => setSelected(null)}
-              onOpen={(doc, session) => {
-                onOpenDoc(doc, session);
-                onClose?.();
-              }}
-              onAdd={async (session) => {
-                await onAdd(await paperFor(sel), session);
-                setAdded((s) => new Set(s).add(sel.key));
-                track("map.add_paper", { kind: sel.kind, library });
-              }}
-            />
+          {shownSel && (
+            <aside
+              aria-label="Paper details"
+              aria-hidden={!sel}
+              inert={!sel}
+              data-motion-fade=""
+              className={`absolute inset-y-0 right-0 z-20 flex w-80 max-w-[calc(100%-1rem)] flex-col border-l border-ink bg-panel shadow-[-12px_0_32px_-16px_rgba(13,13,12,0.4)] transition-[transform,opacity,visibility] ease-[var(--ease-drawer)] ${
+                sel ? "visible translate-x-0 opacity-100 duration-240" : "pointer-events-none invisible translate-x-5 opacity-0 duration-180"
+              }`}
+            >
+              <Detail
+                key={shownSel.key}
+                node={shownSel}
+                inSession={shownSel.kind === "session"}
+                added={added.has(shownSel.key)}
+                sessions={library ? sessions : undefined}
+                onClose={() => setSelected(null)}
+                onOpen={(doc, session) => {
+                  onOpenDoc(doc, session);
+                  onClose?.();
+                }}
+                onAdd={async (session) => {
+                  await onAdd(await paperFor(shownSel), session);
+                  setAdded((s) => new Set(s).add(shownSel.key));
+                  track("map.add_paper", { kind: shownSel.kind, library });
+                }}
+              />
+            </aside>
           )}
         </div>
       </div>
@@ -600,7 +613,7 @@ function Detail({
   }, [node.oa]);
 
   return (
-    <aside className="animate-slide-in flex w-80 shrink-0 flex-col border-l border-ink bg-panel">
+    <div className="animate-fade-fast flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <span className={eyebrowClass}>{KIND_LABEL[node.kind]}</span>
         <button type="button" onClick={onClose} aria-label="Close details" className="rounded px-1 text-muted hover:text-ink">
@@ -676,7 +689,7 @@ function Detail({
           </a>
         )}
       </div>
-    </aside>
+    </div>
   );
 }
 

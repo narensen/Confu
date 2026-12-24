@@ -315,7 +315,7 @@ export function PaperJumpPalette({
       ref={rootRef}
       role="dialog"
       aria-label="Jump inside paper"
-      className="animate-pop absolute top-3 left-1/2 z-30 flex max-h-[min(28rem,calc(100%-1.5rem))] w-[min(32rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-ink bg-panel shadow-hard"
+      className="absolute top-3 left-1/2 z-30 flex max-h-[min(28rem,calc(100%-1.5rem))] w-[min(32rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-ink bg-panel shadow-hard"
     >
       <div className="flex items-center gap-2 border-b border-line px-3 py-2">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden className="shrink-0 text-muted">

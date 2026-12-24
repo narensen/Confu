@@ -11,10 +11,10 @@ export const inputClass =
 export const labelClass = "mb-1.5 block text-sm font-medium";
 
 export const buttonClass =
-  "inline-flex items-center justify-center gap-2 rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition duration-200 ease-fluid hover:-translate-y-px hover:shadow-hard-sm active:translate-y-0 active:shadow-none disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex items-center justify-center gap-2 rounded-lg border border-ink bg-ink px-4 py-2 text-sm font-medium text-on-ink transition-[transform,box-shadow,opacity] duration-150 ease-[var(--ease-out)] [@media(hover:hover)_and_(pointer:fine)]:hover:-translate-y-px [@media(hover:hover)_and_(pointer:fine)]:hover:shadow-hard-sm active:translate-y-0 active:scale-[0.975] active:shadow-none disabled:pointer-events-none disabled:opacity-40";
 
 export const ghostButtonClass =
-  "inline-flex items-center justify-center gap-2 rounded-lg border border-ink bg-panel px-3 py-2 text-sm font-medium transition duration-200 ease-fluid hover:-translate-y-px hover:shadow-hard-sm active:translate-y-0 active:shadow-none disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex items-center justify-center gap-2 rounded-lg border border-ink bg-panel px-3 py-2 text-sm font-medium transition-[transform,box-shadow,opacity] duration-150 ease-[var(--ease-out)] [@media(hover:hover)_and_(pointer:fine)]:hover:-translate-y-px [@media(hover:hover)_and_(pointer:fine)]:hover:shadow-hard-sm active:translate-y-0 active:scale-[0.975] active:shadow-none disabled:pointer-events-none disabled:opacity-40";
 
 export const cardClass = "rounded-xl border border-ink bg-panel";
 

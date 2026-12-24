@@ -57,7 +57,7 @@ export function PaperXRayPeek({
   onAddPaper?: (paper: PaperMeta) => Promise<void>;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; originX: number; placeAbove: boolean } | null>(null);
 
   // Resolve what this anchor points to.
   const [kind, rest] = (() => {
@@ -118,7 +118,8 @@ export function PaperXRayPeek({
     const placeAbove = spaceBelow < h + 10 && spaceAbove > spaceBelow;
     const rawTop = placeAbove ? anchor.top - hb.top - h - 10 : anchor.bottom - hb.top + 10;
     const top = Math.max(pad, Math.min(rawTop, hb.height - h - pad));
-    setPos({ left, top });
+    const originX = Math.max(16, Math.min(w - 16, anchor.x - hb.left - left));
+    setPos({ left, top, originX, placeAbove });
   }, [anchor, cropUrl, hostRef]);
 
   if (!visualOrCallout && !refs.length) return null;
@@ -130,8 +131,16 @@ export function PaperXRayPeek({
       aria-label={visualOrCallout ? `Preview of ${visualOrCallout.label}` : "Citation preview"}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
-      style={pos ? { left: pos.left, top: pos.top } : { left: 12, top: 12, visibility: "hidden" }}
-      className="animate-pop absolute z-40 w-[min(27rem,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-ink bg-panel shadow-hard"
+      style={
+        pos
+          ? {
+              left: pos.left,
+              top: pos.top,
+              transformOrigin: `${Math.round(pos.originX)}px ${pos.placeAbove ? "100%" : "0%"}`,
+            }
+          : { left: 12, top: 12, visibility: "hidden" }
+      }
+      className={`${pos ? (pos.placeAbove ? "animate-pop-up" : "animate-pop-down") : ""} absolute z-40 w-[min(27rem,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-ink bg-panel shadow-hard`}
     >
       {visualOrCallout ? (
         <VisualPeek
@@ -216,12 +225,12 @@ function VisualPeek({
           ✕
         </button>
       </div>
-      <div className="xray-crop-box max-h-72 overflow-y-auto bg-[#ffffff] p-2.5">
+      <div className="xray-crop-box flex max-h-72 min-h-[8.5rem] items-center justify-center overflow-y-auto bg-[#ffffff] p-2.5">
         {loading ? (
           <div className="skeleton h-32 w-full rounded-md" />
         ) : cropUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- local offscreen canvas crop
-          <img src={cropUrl} alt={item.label} className="mx-auto max-h-64 w-auto max-w-full rounded border border-ink/10 object-contain" />
+          <img src={cropUrl} alt={item.label} className="animate-fade-fast mx-auto max-h-64 w-auto max-w-full rounded border border-ink/10 object-contain" />
         ) : (
           <p className="p-3 text-xs leading-relaxed text-neutral-700">{caption}</p>
         )}
