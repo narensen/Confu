@@ -1,34 +1,46 @@
 # Confu
 
-**An open-source AI workspace for reading research papers, cramming for exams, and studying from your own PDFs — with free in-browser WebGPU Local AI (zero API key required).**
+**An open-source AI workspace for reading papers, preparing for exams, and studying from your own PDFs, in any major. The tutor can run free in your browser, with no API key.**
 
-Try the hosted version free at **[confu.lol](https://confu.lol)** — or self-host your own instance.
+**[Try the demo](https://confu.lol/demo)** (no account), use the hosted version at **[confu.lol](https://confu.lol)**, or [host your own](#self-hosting-setup).
 
 ---
 
-## Why Confu?
+## What it does
 
-Generic "chat with PDF" wrappers aren't built for how people actually read dense papers or prep for exams. Confu combines a fast, keyboard-first PDF reader with grounded AI tutors that run **locally in your browser**, via **Ollama**, through desktop AI CLIs, or in the cloud via **Groq**.
+Confu puts a keyboard-first PDF reader beside a tutor that works from your files and cites the page. It adapts to the field: a clinical trial, a court opinion and a machine learning paper get different questions, briefs and cram sheets.
 
-### Research Papers
-- **Paper X-Ray & Notation Decoder** — Instant structured breakdown of contributions, claims, methods, limitations, figures, equations, and every symbol defined in context.
-- **Live Citation & Equation Peeks** — Hover or click any in-text reference or equation number to preview it inline without losing your scroll position.
-- **Sticky Pins** — Pin equations, figures, or theorems directly beside the reader so definitions stay visible while you read proofs pages later.
-- **Literature Map & arXiv / DOI Import** — Drop an arXiv ID, DOI, URL, or PDF; explore related work on a force-directed citation graph and export BibTeX, Markdown, or Anki decks.
+### Research papers
 
-### Exam Study
-- **Cram Sheet** — PDF-grounded topic breakdown and cross-file KaTeX formulas, plus a clean **printable 2-column crib sheet**.
-- **Zero-AI Recall Mask (`m`)** — Blur your own highlights or draw mask boxes right over formulas and definitions on the PDF to test active recall with zero latency.
-- **Rapid Flip & No-Spoiler Hints** — Flip through key concepts quickly, ask for hints without spoilers, or export to MathJax-ready Anki decks.
+- **Paper X-Ray:** a structured brief worded for the field, plus a glossary or notation decoder.
+- **Live peeks:** hover a reference, figure, table, equation, footnote, case or statute to see it without losing your place. Pin it to keep it beside the page.
+- **Import by link or ID:** arXiv, DOI, PubMed, PMC, bioRxiv, medRxiv, SSRN, NBER, OSF, chemRxiv, a PDF link, or a title.
+- **Citations:** APA, MLA, Chicago, Vancouver, AMA, IEEE, BibTeX and RIS.
+- **Literature map:** explore related work as a graph.
 
-### Study Sessions
-- **Goal-Driven Study Plans** — Turn multiple PDFs, slides, web pages, or lecture videos into a phased schedule with spaced review and mastery tracking.
-- **Zero-AI Cross-Document Search (`Ctrl+F` / `Ctrl+Shift+F`)** — Instant search across every open PDF in a session.
+### Exam prep
 
-### Flexible AI — Zero API Key Required
-- **Free In-Browser Local AI (WebGPU)** — Verifies your live GPU/RAM/storage specs, recommends the best small SOTA ONNX model for your hardware (**Bonsai 1.7B 1-bit**, **Qwen3.5 0.8B**, **Liquid LFM3 1.7B**, **Qwen3 1.7B / 4B**, or any custom Hugging Face ONNX repo), downloads once into browser cache with a live percentage bar, and runs completely privately on your device.
-- **Ollama & Local Bridge** — Connect local GGUF/fine-tuned models via Ollama or local CLI tutors (Claude, ChatGPT, Gemini, Grok) through the lightweight bridge script.
-- **Cloud (Groq)** — Bring your own free-tier Groq API key (encrypted with AES-256-GCM at rest) or use the hosted Pro pool for instant cloud speed, Paper X-Ray, Cram Sheets, and Vision OCR on figures and handwritten work.
+- **Cram sheet:** topics, key terms and formulas from your PDFs, with a printable two-column version.
+- **Recall Mask (`m`):** cover highlights or draw boxes over labels and formulas, then reveal them one at a time. No AI involved.
+- **Anki export:** cards from your session, including image occlusion cards with pictures.
+
+### Study sessions
+
+- **Plans from a goal:** phases, topics, due dates and spaced review, built around your deadline and hours.
+- **Your material:** PDFs and YouTube lectures, plus Zotero, and slides and Word files through Google Drive when it's set up. To add a web page, print it to PDF.
+- **Templates:** ready-made goals with free sources, across medicine, law, economics, engineering, the humanities and CS.
+- **Search:** `Ctrl+F` in one file, `Ctrl+Shift+F` across the session. `Ctrl+K` goes anywhere. Press `?` in a session for every shortcut.
+
+### Where the AI runs
+
+| Option | Needs | Good to know |
+| --- | --- | --- |
+| In your browser | A browser with WebGPU | Free and private. Downloads a small model once (about 0.3 to 2.8 GB); Confu suggests one that fits your device |
+| On your computer | Ollama, or the Claude, ChatGPT, Gemini or Grok command-line tool | Connects through a small [bridge script](public/bridge/harness-bridge.mjs) |
+| Groq | Your own API key, encrypted at rest | Faster, and it can read figures and handwriting |
+| Hosted Pro | A paid plan, where the server offers one | Runs on the server's Groq keys |
+
+Every study feature is free. Pro only pays for hosted AI.
 
 ---
 
@@ -55,14 +67,29 @@ You need [Bun](https://bun.sh) and a free [Supabase](https://supabase.com) proje
    done
    ```
 
+   > **Known gap:** migrations `0022` to `0025` aren't in this repository yet. The rest run without them, but a new database won't have study packs, starting a session from a template, roadmaps, study rooms or the monthly recap.
+
 4. **Configure Supabase Auth URLs:**
    In **Supabase → Authentication → URL Configuration**, set Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/confirm` to Redirect URLs (plus your production domain when deploying).
-   For production deployments, configure custom SMTP under **Authentication → Emails** (Supabase's default sender is heavily rate-limited).
+
+   For production, configure custom SMTP under **Authentication → Emails** (Supabase's default sender is heavily rate-limited).
 
 5. **Run locally:**
    ```bash
    bun dev
    ```
+
+### Optional settings
+
+Everything else in [`.env.example`](.env.example) is optional. Each feature stays off until its variables are set, except paper search, which works without keys but hits rate limits sooner:
+
+| Feature | Variables |
+| --- | --- |
+| Hosted AI for Pro and owner accounts | `GROQ_API_KEYS`, `PRO_DAILY_TOKENS` |
+| Better paper search | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` |
+| Google Drive import, and slide and Word conversion | `NEXT_PUBLIC_GOOGLE_*` |
+| Email and browser reminders | `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`, plus `RESEND_API_KEY` and `EMAIL_FROM` for email, or the `VAPID` keys for browser notifications |
+| Selling Pro | `DODO_*` (see below) |
 
 ---
 
@@ -72,11 +99,9 @@ You need [Bun](https://bun.sh) and a free [Supabase](https://supabase.com) proje
 
 | Role | Plan | AI runs on |
 | --- | --- | --- |
-| `NULL` | Free | Unlimited in-browser Local AI (WebGPU), local Ollama / bridge tutors, 10 free cloud trial prompts, or the user's own encrypted Groq key |
-| `'pro'` | Pro | Hosted Groq key pool (`GROQ_API_KEYS`), up to `PRO_DAILY_TOKENS` per rolling 24 hours |
-| `'admin'` | Owner | Hosted Groq key pool with no daily cap, plus **Settings → Pro members** |
-
-Selling Pro is optional. With the `DODO_*` variables from `.env.example`, `GROQ_API_KEYS` and `SUPABASE_SERVICE_ROLE_KEY` set, Settings shows checkout through [Dodo Payments](https://dodopayments.com), and `/api/billing/webhook` keeps `profiles.role` in step. Without them, billing stays off.
+| `NULL` | Free | The browser's own model, a tool on the student's computer, or their own Groq key |
+| `'pro'` | Pro | The server's `GROQ_API_KEYS`, up to `PRO_DAILY_TOKENS` in a rolling 24 hours, then the student's own key if they saved one |
+| `'admin'` | Owner | The server's `GROQ_API_KEYS`, with no daily cap |
 
 Grant yourself owner access once in the Supabase SQL Editor:
 
@@ -85,6 +110,17 @@ update public.profiles set role = 'admin'
 where id = (select id from auth.users where email = 'you@example.com');
 ```
 
+### Selling Pro (optional)
+
+Checkout runs through [Dodo Payments](https://dodopayments.com): a monthly subscription, or a one-time 14-day pass.
+
+1. Apply `0042_billing.sql`.
+2. Create the products in Dodo, then set every `DODO_*` variable, `GROQ_API_KEYS` and `SUPABASE_SERVICE_ROLE_KEY`.
+3. In Dodo, add the webhook `https://<your-site>/api/billing/webhook` with the `payment.succeeded` and `subscription.*` events.
+4. Make a test payment in `test_mode` before switching to `live_mode`.
+
+Until all of these are set, no upgrade buttons appear.
+
 ---
 
 ## Architecture Overview
@@ -92,16 +128,19 @@ where id = (select id from auth.users where email = 'you@example.com');
 | Piece | Location |
 | --- | --- |
 | Auth (email/password, Google OAuth, confirmation, reset) | `app/(auth)`, `app/auth/confirm`, `app/auth/google`, `proxy.ts`, `lib/dal.ts` |
+| No-login demo and Discover (templates, packs, roadmaps) | `app/demo`, `app/(discover)`, `lib/demo.ts`, `lib/templates.ts` |
 | Dashboard & session creation (Study, Exam Prep, Papers) | `app/(app)/dashboard`, `components/dashboard` |
 | Workspace, multi-PDF tabs, keyboard shortcuts, reader | `app/session/[id]`, `components/workspace`, `components/pdf` |
 | PDF ingestion, browser text extraction & client-side paper indexing | `lib/pdf/upload.ts`, `lib/pdf/extract.ts`, `lib/pdf/paper-index.ts` |
 | Free In-Browser Local AI (WebGPU worker, spec check, SOTA models) | `lib/local-llm/`, `components/workspace/LocalModelCard.tsx` |
 | Local bridge (Ollama, Claude, ChatGPT, Gemini, Grok) | `public/bridge/harness-bridge.mjs`, `lib/harnesses.ts`, `lib/harness-client.ts` |
 | Grounded tutor retrieval, compact context & learner memory | `app/api/chat`, `lib/tutor/context.ts`, `lib/tutor/prompts.ts`, `lib/tutor/memory.ts` |
-| Research Papers (X-Ray, notation, arXiv/DOI/OpenAlex, graph, BibTeX) | `app/api/paper`, `lib/scholar.ts`, `lib/openalex.ts`, `components/paper` |
-| Exam Study (Cram Sheet, Recall Mask, Rapid Flip, printable sheet) | `app/api/exam/sheet`, `lib/exam.ts`, `components/exam`, `app/session/[id]/sheet` |
+| Research Papers (X-Ray, import, graph, citations) | `app/api/paper`, `lib/scholar.ts`, `lib/openalex.ts`, `lib/citations.ts`, `components/paper` |
+| Subject lenses (wording and prompts by field) | `lib/discipline.ts`, `lib/tutor/lens.ts` |
+| Exam Study (Cram Sheet, Recall Mask, Rapid Flip, printable sheet) | `app/api/exam/sheet`, `lib/exam.ts`, `lib/pdf/occlusion.ts`, `components/exam`, `app/session/[id]/sheet` |
 | Study plans, spaced review & figure vision OCR | `app/api/plan`, `app/api/review`, `app/api/figure`, `lib/schedule.ts` |
 | Groq key pool, encrypted BYOK keys & usage meter | `lib/plans.ts`, `lib/ai-access.ts`, `lib/groq-pool.ts`, `lib/groq-keys.ts`, `lib/usage.ts` |
+| Hosted Pro billing | `lib/billing`, `app/api/billing`, `components/settings/PlanButtons.tsx` |
 | Settings, exports & account management | `app/(app)/settings`, `components/settings`, `app/api/export` |
 
 Default Groq models: `openai/gpt-oss-120b` (tutor, planner, X-Ray, cram sheets), `openai/gpt-oss-20b` (memory & fast tasks), `qwen/qwen3.8-27b` (vision). Override via `GROQ_*_MODEL`.
