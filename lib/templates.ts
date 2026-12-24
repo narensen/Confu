@@ -7,8 +7,19 @@
 import type { PackContent, PackSource } from "@/lib/packs";
 import type { Level } from "@/lib/types";
 
+export const CATEGORIES = [
+  "Medicine & Biology",
+  "Law & Policy",
+  "Economics & Finance",
+  "Chemistry & Engineering",
+  "Psychology & Humanities",
+  "CS & Math",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
 export type Template = {
   slug: string;
+  category: Category;
   title: string;
   tagline: string;
   description: string; // for the template's page and search results
@@ -37,9 +48,379 @@ const arxiv = (id: string, title: string, authors: string[], year: number): Pack
   abstract: null,
 });
 
+// A paper that isn't on arXiv: open access, or a court opinion in the public domain.
+const paper = (p: { title: string; url: string; pdf: string; authors: string[]; year: number; venue: string; doi?: string }): PackSource => ({
+  kind: "paper",
+  title: p.title,
+  url: p.url,
+  pdf_url: p.pdf,
+  arxiv_id: null,
+  authors: p.authors,
+  year: p.year,
+  doi: p.doi ?? null,
+  venue: p.venue,
+  abstract: null,
+});
+const plos = (journal: "plosmedicine" | "plosbiology", doi: string, title: string, authors: string[], year: number, venue: string) =>
+  paper({ title, authors, year, venue, doi, url: `https://doi.org/${doi}`, pdf: `https://journals.plos.org/${journal}/article/file?id=${doi}&type=printable` });
+// U.S. Reports, from the Library of Congress.
+const usReports = (volume: number, page: number, title: string, year: number) => {
+  const v = String(volume).padStart(3, "0");
+  const id = `usrep${v}${String(page).padStart(3, "0")}`;
+  return paper({
+    title: `${title}, ${volume} U.S. ${page} (${year})`,
+    authors: ["Supreme Court of the United States"],
+    year,
+    venue: "U.S. Reports",
+    url: `https://www.loc.gov/item/${id}/`,
+    pdf: `https://tile.loc.gov/storage-services/service/ll/usrep/usrep${v}/${id}/${id}.pdf`,
+  });
+};
+
 export const TEMPLATES: Template[] = [
   {
+    slug: "heart-and-circulation",
+    category: "Medicine & Biology",
+    title: "The heart and circulation",
+    tagline: "Follow a drop of blood round the body, then explain every pressure on the way.",
+    description:
+      "Learn cardiovascular anatomy and physiology: the chambers and valves, the conduction system and ECG, the cardiac cycle, vessels and blood pressure, with CrashCourse lectures and OpenStax Anatomy & Physiology 2e.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Explain how the heart pumps and how blood pressure is controlled: name the chambers, valves and great vessels from an unlabelled diagram, trace the conduction system, and relate each part of an ECG to what the heart is doing.",
+    outline: [
+      { phase: "Anatomy", topics: ["Chambers, valves and great vessels", "Coronary circulation"] },
+      { phase: "The beat", topics: ["Conduction and the ECG", "The cardiac cycle", "Cardiac output"] },
+      { phase: "Vessels", topics: ["Arteries, capillaries and veins", "Blood pressure and its control"] },
+    ],
+    sources: [
+      yt("X9ZZ6tcxArI", "The heart, part 1: under pressure (CrashCourse)"),
+      yt("FLBMwcvOaEo", "The heart, part 2: heart throbs (CrashCourse)"),
+      web("https://openstax.org/books/anatomy-and-physiology-2e/pages/19-1-heart-anatomy", "Heart anatomy (OpenStax Anatomy & Physiology 2e)"),
+      web("https://openstax.org/books/anatomy-and-physiology-2e/pages/19-2-cardiac-muscle-and-electrical-activity", "Cardiac muscle and electrical activity (OpenStax)"),
+      yt("v43ej5lCeBo", "Blood vessels, part 1: form and function (CrashCourse)"),
+      yt("ZVklPwGALpI", "Blood vessels, part 2 (CrashCourse)"),
+    ],
+    tags: ["Medicine", "Physiology", "Beginner"],
+  },
+  {
+    slug: "nervous-system-exam",
+    category: "Medicine & Biology",
+    title: "Nervous system exam",
+    tagline: "Neurons, action potentials and synapses, ready for an exam.",
+    description:
+      "Revise the nervous system for a first-year anatomy or physiology exam: neurons and glia, the action potential, synapses, and the central and peripheral divisions, from CrashCourse and OpenStax Anatomy & Physiology 2e.",
+    kind: "exam",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Be ready for an exam on the nervous system: label a neuron, draw and explain an action potential with its ion movements, describe what happens at a synapse, and sort the central, peripheral, somatic and autonomic divisions.",
+    outline: [
+      { phase: "Cells and signals", topics: ["Neurons and glia", "Resting potential", "The action potential"] },
+      { phase: "Synapses", topics: ["Transmission step by step", "Excitatory and inhibitory signals"] },
+      { phase: "Divisions", topics: ["Brain and spinal cord", "Peripheral and autonomic"] },
+    ],
+    sources: [
+      yt("qPix_X-9t7E", "The nervous system, part 1 (CrashCourse)"),
+      yt("OZG8M_ldA1M", "The nervous system, part 2: action potentials (CrashCourse)"),
+      web("https://openstax.org/books/anatomy-and-physiology-2e/pages/12-4-the-action-potential", "The action potential (OpenStax)"),
+      yt("VitFvNvRIIY", "The nervous system, part 3: synapses (CrashCourse)"),
+      yt("q8NtmDrb_qo", "Central nervous system (CrashCourse)"),
+      yt("QY9NTVh-Awo", "Peripheral nervous system (CrashCourse)"),
+    ],
+    tags: ["Medicine", "Exam"],
+  },
+  {
+    slug: "read-a-clinical-trial",
+    category: "Medicine & Biology",
+    title: "How to read a clinical trial",
+    tagline: "Judge a trial or review by its methods, not its abstract.",
+    description:
+      "Learn critical appraisal with open-access papers: a real multicentre randomised trial, the PRISMA 2020 reporting guideline for systematic reviews, and Ioannidis on why so many published findings turn out false.",
+    kind: "paper",
+    level: "intermediate",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Read a clinical trial critically: pull out its PICO, check randomisation, blinding and follow-up, read the effect size with its confidence interval, and say how far the result should change practice.",
+    outline: [
+      { phase: "A trial", topics: ["PICO and design", "Bias and blinding", "Reading the results table"] },
+      { phase: "The evidence as a whole", topics: ["Systematic reviews", "Why findings fail to hold up"] },
+    ],
+    sources: [
+      plos("plosmedicine", "10.1371/journal.pmed.1000345", "Effectiveness of Chest Physiotherapy in Infants Hospitalized with Acute Bronchiolitis: A Multicenter, Randomized, Controlled Trial", ["Vincent Gajdos"], 2010, "PLOS Medicine"),
+      plos("plosmedicine", "10.1371/journal.pmed.0020124", "Why Most Published Research Findings Are False", ["John P. A. Ioannidis"], 2005, "PLOS Medicine"),
+      plos("plosmedicine", "10.1371/journal.pmed.1003583", "The PRISMA 2020 statement: An updated guideline for reporting systematic reviews", ["Matthew J. Page"], 2021, "PLOS Medicine"),
+    ],
+    tags: ["Medicine", "Papers"],
+  },
+  {
+    slug: "landmark-supreme-court-cases",
+    category: "Law & Policy",
+    title: "Landmark Supreme Court cases",
+    tagline: "Five opinions every constitutional law course comes back to.",
+    description:
+      "Read and brief landmark US Supreme Court opinions in full, from the U.S. Reports: Marbury v. Madison, McCulloch v. Maryland, Youngstown, Brown v. Board of Education and Miranda v. Arizona.",
+    kind: "paper",
+    level: "intermediate",
+    weeks: 3,
+    minutesPerDay: 45,
+    goal: "Brief five landmark cases from the opinions themselves: state the facts, issue, holding and reasoning of each, take the dissent seriously, and explain how each one is still used.",
+    outline: [
+      { phase: "Who decides", topics: ["Marbury: judicial review", "McCulloch: implied powers"] },
+      { phase: "Limits on power", topics: ["Youngstown: the President and Congress"] },
+      { phase: "Rights", topics: ["Brown: equal protection", "Miranda: self-incrimination"] },
+    ],
+    sources: [
+      web("https://www.archives.gov/milestone-documents/marbury-v-madison", "Marbury v. Madison (National Archives)"),
+      usReports(17, 316, "McCulloch v. Maryland", 1819),
+      usReports(343, 579, "Youngstown Sheet & Tube Co. v. Sawyer", 1952),
+      usReports(347, 483, "Brown v. Board of Education", 1954),
+      usReports(384, 436, "Miranda v. Arizona", 1966),
+    ],
+    tags: ["Law", "Cases"],
+  },
+  {
+    slug: "us-constitution-and-courts",
+    category: "Law & Policy",
+    title: "The US Constitution and the courts",
+    tagline: "How the branches check each other, and who has the last word.",
+    description:
+      "Understand separation of powers, federalism, judicial review and civil liberties with CrashCourse Government, OpenStax American Government 3e and the text of the Constitution itself.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Explain how the US Constitution divides power and how courts enforce it: separation of powers, federalism, judicial review and free speech, with the clause or case behind each.",
+    outline: [
+      { phase: "Structure", topics: ["Separation of powers", "Federalism"] },
+      { phase: "The courts", topics: ["How the court system fits together", "Judicial review", "How judges decide"] },
+      { phase: "Liberties", topics: ["Civil rights and liberties", "Freedom of speech"] },
+    ],
+    sources: [
+      web("https://www.archives.gov/founding-docs/constitution-transcript", "The Constitution of the United States (National Archives)"),
+      yt("0bf3CwYCxXw", "Separation of powers and checks and balances (CrashCourse)"),
+      yt("J0gosGXSgsI", "Federalism (CrashCourse)"),
+      yt("IGyx5UEwgtA", "Structure of the court system (CrashCourse)"),
+      yt("mWYFwl93uCM", "Judicial review (CrashCourse)"),
+      web("https://openstax.org/books/american-government-3e/pages/13-introduction", "The courts (OpenStax American Government 3e)"),
+      yt("Zeeq0qaEaLw", "Freedom of speech (CrashCourse)"),
+    ],
+    tags: ["Law", "Policy", "Beginner"],
+  },
+  {
+    slug: "microeconomics-foundations",
+    category: "Economics & Finance",
+    title: "Microeconomics foundations",
+    tagline: "Supply, demand, elasticity and market power, until the graphs are second nature.",
+    description:
+      "A first course in microeconomics: supply and demand, elasticity, price controls, costs and profit, monopoly and game theory, with CrashCourse Economics and OpenStax Principles of Microeconomics 3e.",
+    kind: "study",
+    level: "beginner",
+    weeks: 3,
+    minutesPerDay: 40,
+    goal: "Think like a microeconomist: predict how a shock moves price and quantity, use elasticity to say who bears a tax, and explain why monopolies and externalities make markets fail.",
+    outline: [
+      { phase: "Markets", topics: ["Supply and demand", "Elasticity", "Price controls and subsidies"] },
+      { phase: "Firms", topics: ["Revenue, cost and profit", "Monopoly", "Oligopoly and game theory"] },
+      { phase: "When markets fail", topics: ["Externalities and taxes"] },
+    ],
+    sources: [
+      yt("g9aDizJpd_s", "Supply and demand (CrashCourse)"),
+      web("https://openstax.org/books/principles-microeconomics-3e/pages/3-1-demand-supply-and-equilibrium-in-markets-for-goods-and-services", "Demand, supply and equilibrium (OpenStax Microeconomics 3e)"),
+      web("https://openstax.org/books/principles-microeconomics-3e/pages/5-1-price-elasticity-of-demand-and-price-elasticity-of-supply", "Price elasticity (OpenStax)"),
+      yt("01lKDkYSFDg", "Price controls and subsidies (CrashCourse)"),
+      yt("UWImfFax8Ew", "Revenue, profits and price (CrashCourse)"),
+      yt("Sb_-wfmJnHA", "Monopolies and anti-competitive markets (CrashCourse)"),
+      yt("PCcVODWm-oY", "Game theory and oligopoly (CrashCourse)"),
+      yt("13JOGWzY8kE", "Market failures, taxes and subsidies (CrashCourse)"),
+    ],
+    tags: ["Economics", "Beginner"],
+  },
+  {
+    slug: "causal-inference-for-economists",
+    category: "Economics & Finance",
+    title: "Causal inference for economists",
+    tagline: "What makes an estimate causal, from difference-in-differences to machine learning.",
+    description:
+      "Read empirical economics critically: Cunningham's free chapter on difference-in-differences, the review of its recent literature, machine learning methods for economists, and double machine learning.",
+    kind: "paper",
+    level: "advanced",
+    weeks: 4,
+    minutesPerDay: 45,
+    goal: "Judge whether an empirical paper has identified a causal effect: name its identifying assumption, spot what would break it, and explain when staggered difference-in-differences or double machine learning is the right tool.",
+    outline: [
+      { phase: "Difference-in-differences", topics: ["Parallel trends", "Staggered timing and what goes wrong"] },
+      { phase: "Machine learning for effects", topics: ["Prediction versus estimation", "Double machine learning"] },
+    ],
+    sources: [
+      web("https://mixtape.scunning.com/09-difference_in_differences", "Difference-in-differences (Causal Inference: The Mixtape)"),
+      arxiv("2201.01194", "What's Trending in Difference-in-Differences? A Synthesis of the Recent Econometrics Literature", ["Jonathan Roth", "Pedro H. C. Sant'Anna", "Alyssa Bilinski", "John Poe"], 2022),
+      arxiv("1903.10075", "Machine Learning Methods Economists Should Know About", ["Susan Athey", "Guido Imbens"], 2019),
+      arxiv("1608.00060", "Double/Debiased Machine Learning for Treatment and Causal Parameters", ["Victor Chernozhukov", "Denis Chetverikov", "Mert Demirer", "Esther Duflo", "Christian Hansen", "Whitney Newey", "James Robins"], 2016),
+    ],
+    tags: ["Economics", "Papers", "Advanced"],
+  },
+  {
+    slug: "money-banking-and-crises",
+    category: "Economics & Finance",
+    title: "Money, banking and financial crises",
+    tagline: "How finance works, what central banks do, and how 2008 happened.",
+    description:
+      "Understand money and finance from the ground up: what banks and bond markets do, inflation, monetary policy and the 2008 financial crisis, with CrashCourse Economics.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 30,
+    goal: "Explain how the financial system channels savings, how a central bank uses interest rates against inflation and recession, and tell the story of the 2008 crisis step by step.",
+    outline: [
+      { phase: "The system", topics: ["Banks, bonds and stocks", "Inflation and bubbles"] },
+      { phase: "Policy", topics: ["Monetary policy", "Fiscal policy"] },
+      { phase: "When it breaks", topics: ["The 2008 crisis", "Recession and stagflation"] },
+    ],
+    sources: [
+      yt("Dugn51K_6WA", "Money and finance (CrashCourse)"),
+      yt("T8-85cZRI9o", "Inflation and bubbles and tulips (CrashCourse)"),
+      yt("1dq7mMort9o", "Monetary policy and the Federal Reserve (CrashCourse)"),
+      yt("otmgFQHbaDo", "Fiscal policy and stimulus (CrashCourse)"),
+      yt("GPOv72Awo68", "How it happened: the 2008 financial crisis (CrashCourse)"),
+      yt("BHw4NStQsT8", "Recession, hyperinflation and stagflation (CrashCourse)"),
+    ],
+    tags: ["Finance", "Economics"],
+  },
+  {
+    slug: "organic-reaction-mechanisms",
+    category: "Chemistry & Engineering",
+    title: "Organic reaction mechanisms",
+    tagline: "Push the arrows for SN1, SN2, E1 and E2, and know which one wins.",
+    description:
+      "Learn organic mechanisms instead of memorising reactions: arrow pushing, energy diagrams, substitution and elimination, with CrashCourse Organic Chemistry and OpenStax Organic Chemistry.",
+    kind: "study",
+    level: "intermediate",
+    weeks: 3,
+    minutesPerDay: 45,
+    goal: "Given a substrate, reagent and solvent, predict whether SN1, SN2, E1 or E2 dominates, draw the mechanism with curved arrows, and justify it from the energy diagram.",
+    outline: [
+      { phase: "The language", topics: ["Curved arrows", "Energy diagrams"] },
+      { phase: "Substitution", topics: ["SN2", "SN1", "Leaving groups and solvents"] },
+      { phase: "Elimination", topics: ["E1 and E2", "Which one wins"] },
+    ],
+    sources: [
+      yt("ORMUTUhYjvg", "Intro to reaction mechanisms (CrashCourse)"),
+      yt("Ykhn2psFmEM", "Thermodynamics and energy diagrams (CrashCourse)"),
+      yt("Wxn5jvR-ffQ", "Substitution reactions: SN1 and SN2 mechanisms (CrashCourse)"),
+      web("https://openstax.org/books/organic-chemistry/pages/11-2-the-sn2-reaction", "The SN2 reaction (OpenStax Organic Chemistry)"),
+      web("https://openstax.org/books/organic-chemistry/pages/11-4-the-sn1-reaction", "The SN1 reaction (OpenStax Organic Chemistry)"),
+      yt("ZOUS0Q_B4fQ", "E1 and E2 reactions (CrashCourse)"),
+      yt("2SWVieovfsQ", "Determining SN1, SN2, E1 and E2 (CrashCourse)"),
+    ],
+    tags: ["Chemistry", "Intermediate"],
+  },
+  {
+    slug: "stress-and-bending",
+    category: "Chemistry & Engineering",
+    title: "Stress, strain and bending",
+    tagline: "Draw the shear and moment diagrams, then find where the beam fails.",
+    description:
+      "Mechanics of materials for first and second-year engineers: stress and strain, shear force and bending moment diagrams, and stresses in beams, with The Efficient Engineer and the open textbook Engineering Statics.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 45,
+    goal: "Take a loaded beam from free-body diagram to answer: draw its shear and bending moment diagrams, find the maximum bending stress, and say whether it is safe and how to make it stronger.",
+    outline: [
+      { phase: "Stress and strain", topics: ["Normal and shear stress", "Young's modulus and yielding"] },
+      { phase: "Inside a beam", topics: ["Shear force diagrams", "Bending moment diagrams"] },
+      { phase: "Will it hold?", topics: ["The flexure formula", "Choosing a section"] },
+    ],
+    sources: [
+      yt("aQf6Q8t1FQE", "An introduction to stress and strain (The Efficient Engineer)"),
+      web("https://engineeringstatics.org/Chapter_08.html", "Internal loadings (Engineering Statics, open textbook)"),
+      yt("C-FEVzI8oe8", "Understanding shear force and bending moment diagrams (The Efficient Engineer)"),
+      yt("f08Y39UiC-o", "Understanding stresses in beams (The Efficient Engineer)"),
+    ],
+    tags: ["Engineering", "Beginner"],
+  },
+  {
+    slug: "how-memory-works",
+    category: "Psychology & Humanities",
+    title: "Memory and thinking",
+    tagline: "How memories form, why they fade, and how your mind fools you.",
+    description:
+      "Introductory cognitive psychology: how research is done, how memories are made and forgotten, and the shortcuts behind everyday judgement, with CrashCourse Psychology and OpenStax Psychology 2e.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 30,
+    goal: "Explain encoding, storage and retrieval with the studies behind them, say why we forget, and recognise the main heuristics and biases in a real decision.",
+    outline: [
+      { phase: "How we know", topics: ["Research methods in psychology"] },
+      { phase: "Memory", topics: ["Encoding, storage and retrieval", "Forgetting and false memory"] },
+      { phase: "Thinking", topics: ["Heuristics and biases"] },
+    ],
+    sources: [
+      yt("hFV71QPvX2I", "Psychological research (CrashCourse)"),
+      yt("bSycdIx-C48", "How we make memories (CrashCourse)"),
+      web("https://openstax.org/books/psychology-2e/pages/8-1-how-memory-functions", "How memory functions (OpenStax Psychology 2e)"),
+      yt("HVWbrNls-Kw", "Remembering and forgetting (CrashCourse)"),
+      yt("R-sVnmmw6WY", "Cognition: how your mind can amaze and betray you (CrashCourse)"),
+    ],
+    tags: ["Psychology", "Beginner"],
+  },
+  {
+    slug: "replication-crisis",
+    category: "Psychology & Humanities",
+    title: "The replication crisis",
+    tagline: "Why famous findings didn't hold up, and what changed.",
+    description:
+      "Read the open papers behind the replication crisis: Ioannidis on false findings, evidence for p-hacking across science, and Nosek, Spies and Motyl on fixing the incentives.",
+    kind: "paper",
+    level: "intermediate",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Explain why published findings can be wrong even when nobody cheats: low power, flexible analysis and publication bias, how p-hacking is detected, and which reforms address which problem.",
+    outline: [
+      { phase: "The problem", topics: ["Base rates and power", "P-hacking and how it shows"] },
+      { phase: "The fixes", topics: ["Incentives", "Open data and preregistration"] },
+    ],
+    sources: [
+      plos("plosmedicine", "10.1371/journal.pmed.0020124", "Why Most Published Research Findings Are False", ["John P. A. Ioannidis"], 2005, "PLOS Medicine"),
+      plos("plosbiology", "10.1371/journal.pbio.1002106", "The Extent and Consequences of P-Hacking in Science", ["Megan L. Head", "Luke Holman", "Rob Lanfear", "Andrew T. Kahn", "Michael D. Jennions"], 2015, "PLOS Biology"),
+      arxiv("1205.4251", "Scientific Utopia: II. Restructuring incentives and practices to promote truth over publishability", ["Brian A. Nosek", "Jeffrey R. Spies", "Matt Motyl"], 2012),
+    ],
+    tags: ["Psychology", "Papers"],
+  },
+  {
+    slug: "moral-philosophy",
+    category: "Psychology & Humanities",
+    title: "Moral philosophy: three big theories",
+    tagline: "Kant, Mill and Aristotle on the same hard case.",
+    description:
+      "Compare Kantian ethics, utilitarianism and virtue ethics, with CrashCourse Philosophy and the Stanford Encyclopedia of Philosophy, and learn to argue a case under each.",
+    kind: "study",
+    level: "beginner",
+    weeks: 2,
+    minutesPerDay: 40,
+    goal: "Set out Kantian ethics, utilitarianism and virtue ethics fairly, give the strongest objection to each, and write a short essay arguing one hard case under all three.",
+    outline: [
+      { phase: "Duty", topics: ["The categorical imperative", "Universal law and humanity"] },
+      { phase: "Consequences", topics: ["Utilitarianism", "Act and rule"] },
+      { phase: "Character", topics: ["Virtue and the mean", "Comparing the three"] },
+    ],
+    sources: [
+      yt("8bIys6JoEDw", "Kant and categorical imperatives (CrashCourse)"),
+      web("https://plato.stanford.edu/entries/kant-moral/", "Kant's moral philosophy (Stanford Encyclopedia of Philosophy)"),
+      yt("-a739VjqdSI", "Utilitarianism (CrashCourse)"),
+      web("https://plato.stanford.edu/entries/consequentialism/", "Consequentialism (Stanford Encyclopedia of Philosophy)"),
+      yt("PrvtOWEXDIQ", "Aristotle and virtue theory (CrashCourse)"),
+      web("https://plato.stanford.edu/entries/ethics-virtue/", "Virtue ethics (Stanford Encyclopedia of Philosophy)"),
+    ],
+    tags: ["Philosophy", "Humanities"],
+  },
+  {
     slug: "neural-networks-from-scratch",
+    category: "CS & Math",
     title: "Neural networks from scratch",
     tagline: "From a single neuron to backpropagation you could code yourself.",
     description:
@@ -66,6 +447,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "transformers-and-llms",
+    category: "CS & Math",
     title: "Transformers and large language models",
     tagline: "How ChatGPT-style models work, down to attention and a GPT you build yourself.",
     description:
@@ -93,6 +475,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "reinforcement-learning-to-ppo",
+    category: "CS & Math",
     title: "Reinforcement learning, from basics to PPO",
     tagline: "Agents, rewards and policies, up to the algorithm behind RLHF.",
     description:
@@ -118,6 +501,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "linear-algebra-visually",
+    category: "CS & Math",
     title: "Linear algebra, the visual way",
     tagline: "Vectors, matrices and eigenvectors you can actually picture.",
     description:
@@ -146,6 +530,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "calculus-essentials",
+    category: "CS & Math",
     title: "The essence of calculus",
     tagline: "Derivatives and integrals as ideas, not just rules.",
     description:
@@ -172,6 +557,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "machine-learning-foundations",
+    category: "CS & Math",
     title: "Machine learning foundations",
     tagline: "Regression, classification and how models generalise.",
     description:
@@ -197,6 +583,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "learn-python",
+    category: "CS & Math",
     title: "Learn Python",
     tagline: "From zero to writing your own small programs.",
     description:
@@ -221,6 +608,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "algorithms-and-data-structures",
+    category: "CS & Math",
     title: "Algorithms and data structures",
     tagline: "The interview and exam staples, understood rather than memorised.",
     description:
@@ -245,6 +633,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "landmark-ai-papers",
+    category: "CS & Math",
     title: "Ten landmark AI papers",
     tagline: "The papers modern AI is built on, read the researcher's way.",
     description:
@@ -276,6 +665,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "quantum-computing-basics",
+    category: "CS & Math",
     title: "Quantum computing for the curious",
     tagline: "Qubits, gates and circuits, without a physics degree.",
     description:
@@ -298,6 +688,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "science-of-learning",
+    category: "Psychology & Humanities",
     title: "The science of learning",
     tagline: "How memory works, and how to study so things stick.",
     description:
@@ -321,6 +712,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "electric-charges-and-fields",
+    category: "Chemistry & Engineering",
     title: "Electric charges and fields",
     tagline: "Charge, Coulomb's law, fields and dipoles, from an open textbook.",
     description:
@@ -346,6 +738,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "gauss-law",
+    category: "Chemistry & Engineering",
     title: "Gauss's law",
     tagline: "Flux, symmetry, and the field of a sphere and a line.",
     description:
@@ -371,6 +764,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "electric-potential",
+    category: "Chemistry & Engineering",
     title: "Electric potential",
     tagline: "Potential energy, potential, and the potential of a point charge.",
     description:
@@ -395,6 +789,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     slug: "capacitance",
+    category: "Chemistry & Engineering",
     title: "Capacitance",
     tagline: "Capacitors, series and parallel, energy, and a dielectric.",
     description:

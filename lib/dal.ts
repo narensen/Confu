@@ -32,8 +32,8 @@ export async function requireUser(): Promise<SessionUser> {
   return user;
 }
 
-// NULL = a student on their own key, 'admin' = owner (lib/plans.ts). Only ever set by
-// hand in Supabase (users can't change their own role).
+// Free (null), Pro or the owner (lib/plans.ts). Students can't change their own:
+// Pro comes from the billing webhook or the owner.
 export const getCurrentRole = cache(async (): Promise<Role> => {
   const user = await getUser();
   if (!user) return null;

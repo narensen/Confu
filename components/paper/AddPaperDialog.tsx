@@ -170,7 +170,8 @@ export function AddPaperDialog({
                         <span className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-xs">
                           {picked.has(i) && <Tag dark>Same title as your goal</Tag>}
                           {r.paper.arxiv_id && <Tag>arXiv {r.paper.arxiv_id}</Tag>}
-                          {!r.paper.arxiv_id && r.paper.doi && <Tag>DOI {r.paper.doi}</Tag>}
+                          {r.paper.pmid && <Tag>PMID {r.paper.pmid}</Tag>}
+                          {!r.paper.arxiv_id && !r.paper.pmid && r.paper.doi && <Tag>DOI {r.paper.doi}</Tag>}
                           {r.paper.pdf_url ? <Tag>PDF available</Tag> : <Tag dashed>Abstract only</Tag>}
                           {r.paper.cited_by ? <Tag>{r.paper.cited_by.toLocaleString()} citations</Tag> : null}
                         </span>
@@ -242,7 +243,7 @@ export function AddPaperDialog({
               >
                 Search Google Scholar ↗
               </a>{" "}
-              and paste its arXiv ID, DOI or PDF link into the search box.
+              and paste its DOI, PMID, arXiv ID or PDF link into the search box.
             </p>
           )}
 
@@ -259,7 +260,7 @@ export function AddPaperDialog({
           <div>
             <Eyebrow>Add papers</Eyebrow>
             <h2 id="add-paper-title" className="mt-1 font-serif text-2xl">No PDF needed</h2>
-            <p className="mt-1 text-sm text-muted">Paste an arXiv ID or link, a DOI, a PDF link, or a title. Several? One per line.</p>
+            <p className="mt-1 text-sm text-muted">Paste a DOI, PMID, PMC, arXiv, bioRxiv, SSRN or NBER link or ID, a PDF link, or a title. Several? One per line.</p>
             {hints && hints.length > 0 && (
               <p className="mt-3 rounded-lg border border-ink bg-brand-faint px-3 py-2 text-xs leading-relaxed">
                 <span className="font-medium">Some papers from your goal couldn&apos;t be added on their own.</span> It happens with very new papers, papers named only
@@ -291,7 +292,7 @@ export function AddPaperDialog({
                   find();
                 }
               }}
-              placeholder={"2402.03300\nhttps://arxiv.org/abs/1707.06347\n10.1038/nature14236\nLet's Verify Step by Step"}
+              placeholder={"DOI, PMID, PMC, arXiv, bioRxiv, SSRN, title, or PDF link\n10.1038/nature14539\nPMID: 32678530"}
               className={`${inputClass} resize-y font-mono text-[13px] leading-relaxed`}
             />
             <div className="flex items-center justify-between gap-3">

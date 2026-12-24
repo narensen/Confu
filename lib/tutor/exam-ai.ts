@@ -1,8 +1,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { detectDiscipline, isLens } from "@/lib/discipline";
 import type { ExamSheet } from "@/lib/exam";
 import { MODELS, modelBudget, parseJsonObject, type Groq } from "@/lib/groq";
+import { CRAM_PROMPT } from "@/lib/tutor/lens";
 import type { OutlineItem } from "@/lib/types";
 
 const clipped = (max: number) =>
@@ -102,6 +104,10 @@ export async function generateExamSheet(supabase: SupabaseClient, groq: Groq, do
     .map((o) => `p. ${o.page}: ${o.title}`)
     .join("\n");
 
+  const meta = (doc.meta ?? {}) as Record<string, unknown>;
+  const lens = isLens(meta.lens) ? meta.lens : detectDiscipline(String(doc.title), excerpts, meta);
+  const ask = CRAM_PROMPT[lens];
+
   const prompt = `You are distilling a razor-sharp Exam Cram Sheet from a student's own course material "${doc.title}" (${pageCount} pages).
 Works for any school, university, or syllabus — stay 100% faithful to THIS document's terminology, notation, and emphasis. Never invent facts or page numbers.
 
@@ -112,20 +118,20 @@ Return ONLY a JSON object with this exact shape:
 {
   "summary": "1–2 crisp sentences on the core exam focus of this material.",
   "topics": [
-    { "title": "2–6 word concept/topic name", "weight": "high" | "medium", "summary": "1 tight sentence on what you must understand, derive, or apply", "page": 3 }
+    { "title": "2–6 word concept/topic name", "weight": "high" | "medium", "summary": "1 tight sentence on ${ask.topics}", "page": 3 }
   ],
   "formulas": [
-    { "term": "concept, theorem, rule, law, or formula name (the cue on an active-recall card)", "latex": "optional valid LaTeX equation WITHOUT $ delimiters, e.g. P(A|B) = \\\\frac{P(B|A)P(A)}{P(B)}, or null if conceptual", "answer": "concise definition, condition, complexity, or key takeaway (under 25 words — the hidden answer)", "page": 5 }
+    { "term": "${ask.cards}", ${ask.cardShape}, "page": 5 }
   ],
   "traps": [
-    { "title": "short pitfall name (3–7 words)", "detail": "what students commonly confuse, misapply, or forget in this material", "fix": "1 crisp rule or sanity check to get it right every time", "page": 7 }
+    { "title": "short pitfall name (3–7 words)", "detail": "${ask.traps}", "fix": "1 crisp rule or sanity check to get it right every time", "page": 7 }
   ]
 }
 
 Rules:
 - "topics": 5–10 distinct examinable concepts in logical study order. Mark core/heavy concepts "high", secondary ones "medium". Page MUST be 1..${pageCount}.
-- "formulas": 6–14 must-know definitions, theorems, rules, complexities, or equations directly from these pages. Each works as an active-recall card ("term" is the cue; "latex" + "answer" is the hidden answer). Keep "latex" null if there is no equation.
-- "traps": 4–6 specific edge cases, subtle conditions, or easy mix-ups directly from THIS material.
+- "formulas": 6–14 ${ask.cardsRule} Each works as an active-recall card ("term" is the cue; "latex" + "answer" is the hidden answer). Keep "latex" null if there is no equation.
+- "traps": 4–6 ${ask.trapsRule}.
 - Dense, crisp, zero-fluff study notes.`;
 
   const res = await groq.chat.completions.create({
@@ -155,13 +161,15 @@ Rules:
     traps: parsed.traps
       .filter((t) => t.title && t.detail)
       .map((t) => ({ ...t, page: clampPage(t.page) })),
+    lens,
     generated_at: new Date().toISOString(),
   };
 
-  const meta = (doc.meta ?? {}) as Record<string, unknown>;
+  // Read the record again: the lens (or an X-Ray) may have been saved meanwhile.
+  const { data: now } = await supabase.from("documents").select("meta").eq("id", documentId).maybeSingle();
   await supabase
     .from("documents")
-    .update({ meta: { ...meta, exam_sheet: sheet } })
+    .update({ meta: { ...((now?.meta as Record<string, unknown> | null) ?? meta), exam_sheet: sheet } })
     .eq("id", documentId);
 
   return sheet;

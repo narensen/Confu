@@ -92,8 +92,13 @@ export default function TermsPage() {
         <Bullets
           items={[
             <>
-              Confu has no paid plan. The tutor runs on a Groq API key you add, or on an AI tool you&apos;re signed in to on your
-              own computer. Your use of that key or tool is between you and its provider, under its terms and limits.
+              Every feature is free on an AI you bring: a model that runs in your browser, a Groq API key you add, or an AI tool on
+              your own computer. Your use of that key or tool is between you and its provider, under its terms and limits.
+            </>,
+            <>
+              Where Hosted Pro is offered, it pays for the AI: your requests run on Confu&apos;s keys, up to a daily allowance.
+              Pro renews each month until you cancel, and stays active to the end of the month you paid for. An Exam Pass lasts 14
+              days, is paid once and doesn&apos;t renew. Payments are handled by Dodo Payments, the seller of record.
             </>,
             <>
               A tool on your computer is reached through Confu&apos;s bridge, which runs on that computer only. Confu sends it the

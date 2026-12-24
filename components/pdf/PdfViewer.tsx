@@ -6,7 +6,10 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { COLOR_ORDER, colorOf, HIGHLIGHT_COLORS, type HighlightColor } from "@/lib/highlights";
 import { resolveOutline } from "@/lib/pdf/extract";
-import { buildPaperIndex, renderPdfCrop, tagPaperRefsHtml, type PaperCallout, type PaperIndex, type PaperRef, type PaperVisual, type PdfDocProxy } from "@/lib/pdf/paper-index";
+import { LENS, type Lens } from "@/lib/discipline";
+import { isDrawnMask, occlusionDeck, readingOrder } from "@/lib/pdf/occlusion";
+import { toast } from "@/components/dialogs";
+import { buildPaperIndex, renderPdfCrop, tagPaperRefsHtml, type PaperCallout, type PaperFootnote, type PaperIndex, type PaperRef, type PaperVisual, type PdfDocProxy } from "@/lib/pdf/paper-index";
 import type { PaperMeta } from "@/lib/pdf/add-paper";
 import { useReadingTime } from "@/lib/reading-time";
 import { FocusSound } from "./FocusSound";
@@ -120,6 +123,7 @@ type Props = {
   onLoaded?: () => void; // the PDF is open (its first page measured)
   // Paper X-Ray: live inline ref/equation/figure peeks, sticky pins, and research selection actions.
   isPaper?: boolean;
+  lens?: Lens; // what the selection menu calls its two sharpest questions
   xray?: PaperXRay | null;
   // Exam prep: exam-native selection lenses, cram-sheet jump palette, and zero-AI PDF Recall Mask.
   isExam?: boolean;
@@ -136,6 +140,7 @@ type Props = {
   onRemoveStickyPin?: (id: string) => void;
   onClearStickyPins?: () => void;
   onJumpDoc?: (page: number, docId?: string) => void;
+  startMasked?: boolean; // open with the recall mask on (the public demo)
   onSaveMaskRegion?: (page: number, rect: Rect) => void;
   onAddPaper?: (paper: PaperMeta) => Promise<void>;
   onAskPaperPrompt?: (message: string, action?: TutorAction, page?: number) => void;
@@ -272,6 +277,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
     onToggleFocus,
     onPageChange,
     isPaper = false,
+    lens = "stem",
     xray = null,
     isExam = false,
     examSheet = null,
@@ -283,6 +289,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
     onRemoveStickyPin,
     onClearStickyPins,
     onJumpDoc,
+    startMasked = false,
     onSaveMaskRegion,
     onAddPaper,
     onAskPaperPrompt,
@@ -322,10 +329,12 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
   const [jumpPaletteOpen, setJumpPaletteOpen] = useState(false);
   // Zero-AI PDF Recall Mask: turns your own highlights into opaque hover/tap-to-reveal occlusion cards,
   // plus drawMaskMode lets you drag instant blackout boxes over past-paper solutions or diagram labels.
-  const [recallMask, setRecallMask] = useState(false);
+  const [recallMask, setRecallMask] = useState(startMasked);
   const [drawMaskMode, setDrawMaskMode] = useState(false);
   const [unmaskedIds, setUnmaskedIds] = useState<Set<string>>(() => new Set());
   const [peekMaskId, setPeekMaskId] = useState<string | null>(null);
+  const [stepId, setStepId] = useState<string | null>(null); // the box being asked
+  const [exporting, setExporting] = useState(false);
   const [colFocus, setColFocus] = useState<"full" | "left" | "right">("full");
   const [cleanSize, setCleanSize] = useState(19);
   const onPaperIndexRef = useRef(onPaperIndex);
@@ -486,6 +495,66 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
     });
   }, [goPage]);
 
+  /* ------------------------------------------- recall mask / occlusion */
+
+  const canMask = isExam || highlights.length > 0 || Boolean(onSaveMaskRegion);
+  const masks = useMemo(() => readingOrder(highlights), [highlights]);
+  const setMask = useCallback(
+    (on: boolean) => {
+      setRecallMask(on);
+      setUnmaskedIds(new Set());
+      setStepId(null);
+      if (!on) setDrawMaskMode(false);
+      else if (highlights.length === 0 && onSaveMaskRegion) {
+        setRegionMode(false);
+        setDrawMaskMode(true);
+      }
+    },
+    [highlights.length, onSaveMaskRegion],
+  );
+
+  const showMask = useCallback((h: Highlight) => {
+    const slot = slotRefs.current[h.page_number - 1];
+    const root = scrollRef.current;
+    if (!slot || !root) return;
+    const top = slot.offsetTop + h.rects[0].y * slot.offsetHeight;
+    // Leave the page still when the box is already comfortably in view.
+    if (top > root.scrollTop + 60 && top < root.scrollTop + root.clientHeight * 0.75) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root.scrollTo({ top: Math.max(0, top - root.clientHeight * 0.35), behavior: still ? "auto" : "smooth" });
+  }, []);
+
+  // Forward: uncover the box being asked, then move to the next covered one.
+  // Back: cover the one before again and return to it.
+  const stepMask = useCallback(
+    (dir: 1 | -1) => {
+      if (!masks.length) return;
+      setDrawMaskMode(false);
+      const at = masks.findIndex((h) => h.id === stepId);
+      if (dir === 1) {
+        if (at >= 0 && !unmaskedIds.has(masks[at].id)) {
+          setUnmaskedIds((prev) => new Set(prev).add(masks[at].id));
+          return;
+        }
+        // Starting out, begin at the page being read rather than at page 1.
+        const from = at >= 0 ? at + 1 : Math.max(0, masks.findIndex((h) => h.page_number >= pageRef.current));
+        const next = [...masks.slice(from), ...masks.slice(0, from)].find((h) => !unmaskedIds.has(h.id));
+        setStepId(next?.id ?? null);
+        if (next) showMask(next);
+        return;
+      }
+      const prev = masks[at > 0 ? at - 1 : masks.length - 1];
+      setUnmaskedIds((ids) => {
+        const next = new Set(ids);
+        next.delete(prev.id);
+        return next;
+      });
+      setStepId(prev.id);
+      showMask(prev);
+    },
+    [masks, showMask, stepId, unmaskedIds],
+  );
+
   // A jump from outside (a citation, a topic) while large text is on.
   const [appliedJump, setAppliedJump] = useState<number | null>(null);
   if (largeText && goTo && goTo.n !== appliedJump) {
@@ -524,6 +593,29 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
     const content = await (await pdf.getPage(n)).getTextContent();
     return content.items.map((it) => ("str" in it ? it.str + (it.hasEOL ? " " : "") : "")).join("");
   }, []);
+
+  async function exportMasks() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const title = sessionDocs?.find((d) => d.id === documentId)?.title ?? docLabel ?? "PDF";
+      const deck = await occlusionDeck({ title, highlights, index: paperIndex, crop: renderCrop, pageText });
+      if (!deck) return toast("Draw a box over a label, or highlight a key phrase, to make a card.");
+      const href = URL.createObjectURL(new Blob([deck.file], { type: "text/plain;charset=utf-8" }));
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "pdf"}-occlusion-anki.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(href), 10_000);
+      const parts = [deck.pictures && `${deck.pictures} picture`, deck.clozes && `${deck.clozes} cloze`].filter(Boolean).join(" and ");
+      toast(`${parts} card${deck.pictures + deck.clozes === 1 ? "" : "s"} saved. In Anki: File → Import.`);
+      track("export.occlusion", { pictures: deck.pictures, clozes: deck.clozes });
+    } catch {
+      toast("Couldn't make the cards. Try again.", "error");
+    } finally {
+      setExporting(false);
+    }
+  }
   const readAloud = useReadAloud({ pageText, numPages, onPage: (n) => goPage(n, true) });
 
   useEffect(() => {
@@ -784,15 +876,16 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
         setPopover(null);
         return;
       }
-      if (e.key === "m" && (isExam || highlights.length > 0)) {
+      if (e.key === "m" && canMask && !largeText) {
         e.preventDefault();
-        setRecallMask((v) => {
-          const next = !v;
-          if (!next) setDrawMaskMode(false);
-          else if (highlights.length === 0 && onSaveMaskRegion) setDrawMaskMode(true);
-          return next;
-        });
-        setUnmaskedIds(new Set());
+        setMask(!recallMask);
+        return;
+      }
+      // While the mask is on: Space or n for the next box, Shift+Space or p to
+      // go back. Space still presses a button that has keyboard focus.
+      if (recallMask && !largeText && masks.length && (e.key === "n" || e.key === "p" || (e.key === " " && !el?.closest("button, a, summary")))) {
+        e.preventDefault();
+        stepMask(e.key === "p" || (e.key === " " && e.shiftKey) ? -1 : 1);
         return;
       }
       if (e.key === "j" || e.key === "k") {
@@ -808,7 +901,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPage, highlights.length, isExam, jumpBack, largeText, onSaveMaskRegion, openSearch, sessionDocs]);
+  }, [canMask, goPage, jumpBack, largeText, masks.length, openSearch, recallMask, sessionDocs, setMask, stepMask]);
 
   // Search: the stored page text when we have it (fast, includes OCR'd pages,
   // and supports searching across every PDF in the session), otherwise the
@@ -918,7 +1011,6 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
   // Text from the PDF is escaped first: react-pdf inserts this string as HTML.
   const activeQuery = panel === "search" && search?.q ? search.q : "";
   const hasPaperRefs =
-    isPaper &&
     Boolean(
       paperIndex &&
         (paperIndex.figures.size > 0 ||
@@ -926,12 +1018,13 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
           paperIndex.equations.size > 0 ||
           paperIndex.callouts.size > 0 ||
           paperIndex.refs.size > 0 ||
+          paperIndex.footnotes.size > 0 ||
           paperIndex.authorRefs.size > 0),
     );
   const textRenderer = useMemo(() => {
     if (!activeQuery && !hasPaperRefs) return undefined;
     const re = activeQuery ? new RegExp(escapeRegExp(activeQuery), "gi") : null;
-    return ({ str }: { str: string }) => {
+    return ({ str, pageNumber, itemIndex }: { str: string; pageNumber: number; itemIndex: number }) => {
       if (re) {
         let out = "";
         let last = 0;
@@ -941,7 +1034,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
         }
         return out + escapeHtml(str.slice(last));
       }
-      return paperIndex ? tagPaperRefsHtml(str, paperIndex) : escapeHtml(str);
+      return paperIndex ? tagPaperRefsHtml(str, paperIndex, { page: pageNumber, item: itemIndex }) : escapeHtml(str);
     };
   }, [activeQuery, hasPaperRefs, paperIndex]);
   const activeHit = activeQuery && search?.hits.length ? search.hits[search.index] : null;
@@ -1094,7 +1187,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
             </svg>
           </ToolButton>
         </div>
-        <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
+        <div className="mx-1 hidden h-5 w-px shrink-0 bg-ink/20 @md:block" />
         <div role="group" aria-label="View" className="flex items-center gap-0.5">
           <ToolButton label={largeText ? "Show PDF page" : "Clean reflow reader (Aa)"} aria-pressed={largeText} onClick={toggleLarge}>
             <span className="font-serif text-sm leading-none">Aa</span>
@@ -1144,7 +1237,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
             </ToolButton>
           </span>
         </div>
-        <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
+        <div className="mx-1 hidden h-5 w-px shrink-0 bg-ink/20 @md:block" />
         {/* Study tools: always named when they're shown, so a speaker isn't
             mistaken for the focus sound beside the timer. */}
         <div role="group" aria-label="Study" className="flex items-center gap-1">
@@ -1167,27 +1260,22 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
             </svg>
             <span className="hidden @md:inline">{regionMode ? "Drag to capture…" : "Capture"}</span>
           </button>
-          {(isExam || highlights.length > 0) && numPages > 0 && !largeText && (
+          {canMask && numPages > 0 && !largeText && (
             <button
               type="button"
               aria-pressed={recallMask}
-              onClick={() => {
-                const next = !recallMask;
-                setRecallMask(next);
-                setUnmaskedIds(new Set());
-                if (!next) setDrawMaskMode(false);
-                else if (highlights.length === 0 && onSaveMaskRegion) {
-                  setRegionMode(false);
-                  setDrawMaskMode(true);
-                }
-                track("reader.recall_mask", { on: next });
+              onClick={(e) => {
+                // A mouse click shouldn't leave focus here: Space steps through the boxes.
+                if (e.detail) e.currentTarget.blur();
+                setMask(!recallMask);
+                track("reader.recall_mask", { on: !recallMask });
               }}
               title={
                 recallMask
-                  ? "Exit Recall Mask (m)"
-                  : "Hide highlights & draw zero-AI occlusion boxes over solutions or diagram labels to self-test right on the PDF (m)"
+                  ? "Leave the mask (m)"
+                  : "Cover your highlights, and draw boxes over labels, steps or answers, to test yourself on the page (m)"
               }
-              className={`flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition duration-200 ease-fluid ${
+              className={`hidden h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition duration-200 ease-fluid @md:flex ${
                 recallMask ? "border-ink bg-brand text-ink shadow-hard-sm" : "border-ink/30 bg-panel text-ink hover:border-ink"
               }`}
             >
@@ -1215,6 +1303,19 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
           <MoreMenu>
             {(close) => (
               <>
+                {canMask && !largeText && (
+                  <button
+                    type="button"
+                    aria-pressed={recallMask}
+                    onClick={() => {
+                      setMask(!recallMask);
+                      track("reader.recall_mask", { on: !recallMask });
+                    }}
+                    className="mb-1.5 flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm hover:bg-paper @md:hidden"
+                  >
+                    {recallMask ? "Leave the mask" : "Mask: cover and recall"}
+                  </button>
+                )}
                 <span className="mb-1.5 flex items-center gap-1 border-b border-line pb-1.5 @md:hidden">
                   <span className="px-2 text-sm">Zoom</span>
                   <span className="ml-auto flex items-center gap-0.5">
@@ -1268,7 +1369,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
           <span className="truncate">{currentSectionTitle ?? (isPaper ? "Jump in paper…" : "Jump…")}</span>
           <kbd className="shrink-0 rounded border border-ink/20 bg-paper px-1 font-mono text-[10px]">g</kbd>
         </button>
-        <div className="mx-1 h-5 w-px shrink-0 bg-ink/20" />
+        <div className="mx-1 hidden h-5 w-px shrink-0 bg-ink/20 @md:block" />
         <div role="group" aria-label="Focus" className="flex items-center gap-0.5">
           <FocusSound />
           <FocusTimer />
@@ -1304,9 +1405,9 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
       {numPages > 0 && (
         <OnceTip id="pdf" className="border-b border-ink/20">
           {isPaper
-            ? "Hover citations, figures, or equations to peek & pin them. Press g to jump anywhere, or select any passage to dissect it."
+            ? "Hover a citation, figure, footnote or section to peek at it, and pin what you need. Press g to jump anywhere, or select any passage to dissect it."
             : isExam
-              ? "Highlight key formulas or past-paper solutions, then press m (Mask) to test yourself right on the page. Press g to jump to topics & formulas."
+              ? "Highlight what you must know or draw boxes over a diagram's labels, then press m to cover them and Space to go through them one by one. Press g to jump to a topic."
               : "Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in clean reflow text."}
         </OnceTip>
       )}
@@ -1479,7 +1580,8 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
               requestAnimationFrame(() => scrollToPage(target));
               props.onLoaded?.();
               // Background Paper X-Ray scan: zero-AI indexing of figures, tables, equations & references.
-              if (isPaper) {
+              // Lectures and textbooks get the same live figures and notes; only a very long book is skipped.
+              if (isPaper || pdf.numPages <= 600) {
                 indexAbortRef.current?.abort();
                 const ac = new AbortController();
                 indexAbortRef.current = ac;
@@ -1487,7 +1589,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                 void buildPaperIndex(proxy, ac.signal).then((idx) => {
                   if (ac.signal.aborted) return;
                   setPaperIndex(idx);
-                  onPaperIndexRef.current?.(idx, (p, r) => renderPdfCrop(proxy, p, r));
+                  if (isPaper) onPaperIndexRef.current?.(idx, (p, r) => renderPdfCrop(proxy, p, r));
                 });
               }
             }}
@@ -1534,26 +1636,27 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                     {pageHighlights.flatMap((h) => {
                       const revealed = unmaskedIds.has(h.id);
                       const peeking = peekMaskId === h.id;
-                      const isDrawnMask = h.kind === "region" && !h.selected_text && !h.vlm_description && !h.note;
+                      const drawn = isDrawnMask(h);
+                      const asked = stepId === h.id;
                       return h.rects.map((r, j) =>
                         recallMask ? (
                           <button
                             key={`${h.id}-${j}`}
                             type="button"
-                            aria-label={revealed ? "Hide occluded highlight again" : "Reveal hidden highlight"}
+                            aria-label={revealed ? "Cover this again" : "Reveal what's covered"}
                             title={
                               revealed
-                                ? isDrawnMask
+                                ? drawn
                                   ? "Click to mask again · right-click to delete box"
                                   : "Click to mask again"
-                                : isDrawnMask
+                                : drawn
                                   ? "Hover to peek · click to reveal · right-click to delete box"
                                   : "Hover to peek · click to reveal"
                             }
                             onMouseEnter={() => setPeekMaskId(h.id)}
                             onMouseLeave={() => setPeekMaskId((cur) => (cur === h.id ? null : cur))}
                             onContextMenu={
-                              isDrawnMask && props.onDeleteHighlight
+                              drawn && props.onDeleteHighlight
                                 ? (e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
@@ -1563,6 +1666,8 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                             }
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (e.detail) e.currentTarget.blur();
+                              setStepId(h.id);
                               setUnmaskedIds((prev) => {
                                 const next = new Set(prev);
                                 if (next.has(h.id)) next.delete(h.id);
@@ -1574,7 +1679,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                               revealed
                                 ? "border border-dashed border-ink/45 mix-blend-multiply"
                                 : "border border-[#facc15]/60 bg-[#141413] shadow-[0_1px_2px_rgba(0,0,0,0.22)]"
-                            }`}
+                            } ${asked ? "outline-2 outline-offset-2 outline-brand" : ""}`}
                             style={{
                               left: `${r.x * 100}%`,
                               top: `${r.y * 100}%`,
@@ -1582,7 +1687,7 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                               height: `${r.h * 100}%`,
                               ...(revealed
                                 ? { background: h.kind === "region" ? "var(--hl-region)" : HIGHLIGHT_COLORS[colorOf(h.color)].fill }
-                                : { opacity: peeking ? 0.14 : 0.96 }),
+                                : { opacity: peeking ? 0.14 : 1 } /* solid: any less and the words show through */),
                             }}
                           />
                         ) : (
@@ -1639,7 +1744,8 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                       onPointerUp={() => {
                         if (!draft || draft.page !== n) return;
                         const rect = normalise(draft);
-                        if (rect.w < 0.02 || rect.h < 0.015) return setDraft(null);
+                        // A box over one label on a diagram can be tiny; a capture can't.
+                        if (drawMaskMode ? rect.w < 0.008 || rect.h < 0.005 : rect.w < 0.02 || rect.h < 0.015) return setDraft(null);
                         if (drawMaskMode && onSaveMaskRegion) {
                           setDraft(null);
                           onSaveMaskRegion(n, rect);
@@ -1679,18 +1785,45 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
           />
         )}
         {recallMask && !largeText && (
-          <div className="animate-pop absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-2 rounded-full border border-ink bg-panel px-3 py-1.5 text-xs shadow-hard-sm">
-            <span className="size-2 rounded-full bg-brand" />
-            <span className="font-medium">{drawMaskMode ? "Drag over answers to mask…" : "Recall mask"}</span>
-            {highlights.length > 0 && (
-              <span className="font-mono text-[11px] tabular-nums text-muted">
-                {unmaskedIds.size}/{highlights.length}
-              </span>
+          <div className="animate-pop absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border border-ink bg-panel px-3 py-1.5 text-xs shadow-hard-sm">
+            {masks.length > 0 && !drawMaskMode ? (
+              <>
+                <span className="flex items-center" role="group" aria-label="Step through the covered boxes">
+                  <button type="button" onClick={() => stepMask(-1)} aria-label="Previous box" title="Previous (p or Shift+Space)" className="rounded px-1.5 py-0.5 text-muted transition hover:bg-paper hover:text-ink">
+                    ←
+                  </button>
+                  <span className="min-w-10 text-center font-mono text-[11px] tabular-nums" aria-live="polite" title="Uncovered so far">
+                    {unmaskedIds.size}/{masks.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => stepMask(1)}
+                    disabled={unmaskedIds.size >= masks.length}
+                    title="Next (Space or n)"
+                    className="rounded-full border border-ink bg-brand px-2.5 py-0.5 text-[11px] font-medium transition hover:-translate-y-px disabled:translate-y-0 disabled:border-ink/25 disabled:bg-paper disabled:text-muted"
+                  >
+                    {unmaskedIds.size >= masks.length ? "All done" : stepId && !unmaskedIds.has(stepId) ? "Reveal" : "Next"}
+                  </button>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStepId(null);
+                    setUnmaskedIds(unmaskedIds.size ? new Set() : new Set(masks.map((h) => h.id)));
+                  }}
+                  className="text-muted underline-offset-2 hover:text-ink hover:underline"
+                >
+                  {unmaskedIds.size ? "Mask all" : "Reveal all"}
+                </button>
+              </>
+            ) : (
+              <span className="font-medium">Drag a box over each label or answer</span>
             )}
-            {onSaveMaskRegion && (
+            {onSaveMaskRegion && (masks.length > 0 || !drawMaskMode) && (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.detail) e.currentTarget.blur();
                   setRegionMode(false);
                   setDrawMaskMode((v) => !v);
                 }}
@@ -1698,30 +1831,21 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                   drawMaskMode ? "border-ink bg-ink text-on-ink" : "border-ink/30 bg-paper hover:border-ink"
                 }`}
               >
-                {drawMaskMode ? "Done drawing" : "+ Draw box"}
+                {drawMaskMode ? "Done" : "+ Box"}
               </button>
             )}
-            {highlights.length > 0 && (
+            {masks.length > 0 && !drawMaskMode && (
               <button
                 type="button"
-                onClick={() =>
-                  setUnmaskedIds(unmaskedIds.size === highlights.length ? new Set() : new Set(highlights.map((h) => h.id)))
-                }
-                className="text-muted underline-offset-2 hover:text-ink hover:underline"
+                disabled={exporting}
+                onClick={() => void exportMasks()}
+                title="Download these as Anki cards: a picture card for each box, a cloze card for each highlight (File → Import)"
+                className="text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-50"
               >
-                {unmaskedIds.size === highlights.length ? "Hide all" : "Reveal all"}
+                {exporting ? "Making cards…" : "Anki"}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setRecallMask(false);
-                setDrawMaskMode(false);
-                setUnmaskedIds(new Set());
-              }}
-              aria-label="Exit Recall Mask"
-              className="rounded px-1 text-muted hover:text-ink"
-            >
+            <button type="button" onClick={() => setMask(false)} aria-label="Leave the mask" className="rounded px-1 text-muted hover:text-ink">
               ✕
             </button>
           </div>
@@ -1814,8 +1938,9 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
               onAskPaperPrompt(
                 isEq
                   ? `Decode ${item.label} on p. ${item.page}: ${text}`
-                  : `Explain ${item.label} on p. ${item.page} intuitively: ${text}`,
-                isEq ? "paper_math" : "paper_intuition",
+                  : `Explain ${item.label} on p. ${item.page} in plain English: ${text}`,
+                // The equation decoder is the stem lens's; others ask about a different thing there.
+                !isPaper || (isEq && lens !== "stem") ? "chat" : isEq ? "paper_math" : "paper_intuition",
                 item.page,
               );
             }
@@ -1826,6 +1951,9 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
               "chat",
               sourcePage,
             );
+          }}
+          onAskNote={(note: PaperFootnote, sourcePage: number) => {
+            onAskPaperPrompt?.(`${note.label} on p. ${note.page} reads: “${note.text.slice(0, 600)}” What does it add to the point it's attached to on p. ${sourcePage}?`, "chat", sourcePage);
           }}
           onAddPaper={onAddPaper}
         />
@@ -1841,14 +1969,14 @@ const PdfViewer = memo(function PdfViewer(props: Props) {
                 </PopButton>
                 {isPaper ? (
                   <>
-                    <PopButton disabled={busy} onClick={() => runText("paper_intuition")} title="Plain-English mental model + concrete toy example">
+                    <PopButton disabled={busy} onClick={() => runText("paper_intuition")} title={LENS[lens].asks.paper_intuition.hint}>
                       Intuition
                     </PopButton>
-                    <PopButton disabled={busy} onClick={() => runText("paper_math")} title="Define symbols, shapes & step-by-step derivation">
-                      Math
+                    <PopButton disabled={busy} onClick={() => runText("paper_math")} title={LENS[lens].asks.paper_math.hint}>
+                      {LENS[lens].select.math}
                     </PopButton>
-                    <PopButton disabled={busy} onClick={() => runText("paper_critique")} title="Reviewer #2: hidden assumptions & gaps">
-                      Critique
+                    <PopButton disabled={busy} onClick={() => runText("paper_critique")} title={LENS[lens].asks.paper_critique.hint}>
+                      {LENS[lens].select.critique}
                     </PopButton>
                     <PopButton disabled={busy} onClick={() => runText("context")}>
                       Context

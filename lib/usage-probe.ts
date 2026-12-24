@@ -1,15 +1,15 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getRole, POOL_KEY_REF, resolveGroq, userKeyRef } from "@/lib/ai-access";
+import { getRole, poolUsedLast24h, proDailyTokens, resolveGroq, userKeyRef } from "@/lib/ai-access";
 import { MODELS, modelBudget } from "@/lib/groq";
 import { getKeyInfo } from "@/lib/groq-keys";
-import { isOwner } from "@/lib/plans";
+import { isHosted } from "@/lib/plans";
 import { FREE_TIER_DAILY_TOKENS, usageSummary, type KeyUsage, type ModelUsage } from "@/lib/usage-summary";
 
 // What the usage meters show for a user (and session).
 export type MeterUsage = {
-  // "own": the student's own Groq key. "owner": the server's pool.
-  plan: "own" | "owner";
+  // "own": the student's own Groq key. "pro" and "owner": the server's pool.
+  plan: "own" | "pro" | "owner";
   status: ModelUsage["status"];
   used24h: number;
   dailyLimit: number | null;
@@ -64,20 +64,7 @@ export async function freshUsage(
   return usage ?? null;
 }
 
-// Tokens the owner used on the server's pool in the last 24 hours.
-async function poolUsedLast24h(supabase: SupabaseClient, userId: string): Promise<number> {
-  const since = new Date(Date.now() - 86_400_000).toISOString();
-  const { data } = await supabase
-    .from("ai_usage")
-    .select("total_tokens")
-    .eq("user_id", userId)
-    .eq("key_ref", POOL_KEY_REF)
-    .gte("created_at", since)
-    .limit(20_000);
-  return ((data ?? []) as { total_tokens: number }[]).reduce((s, r) => s + r.total_tokens, 0);
-}
-
-// The meter's view. The owner's pool has no cap and is counted by Confu.
+// The meter's view. The server's pool is counted by Confu: capped for Pro, not for the owner.
 // Everyone else follows their own key.
 export async function meterUsage(
   supabase: SupabaseClient,
@@ -85,12 +72,15 @@ export async function meterUsage(
   sessionId: string | null,
   opts: { force?: boolean } = {},
 ): Promise<MeterUsage | null> {
-  if (isOwner(await getRole(supabase, userId))) {
+  const role = await getRole(supabase, userId);
+  if (isHosted(role)) {
+    const used24h = await poolUsedLast24h(supabase, userId);
+    const cap = role === "pro" ? proDailyTokens() : null;
     return {
-      plan: "owner",
+      plan: role === "pro" ? "pro" : "owner",
       status: "ok",
-      used24h: await poolUsedLast24h(supabase, userId),
-      dailyLimit: null,
+      used24h,
+      dailyLimit: cap,
       dailyLimitEstimated: false,
       checkedAt: new Date().toISOString(),
       blockedSince: null,

@@ -2,14 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { JSON_HEADERS } from "@/lib/ai-errors";
-import { type PaperCallout, type PaperIndex, type PaperRef, type PaperVisual } from "@/lib/pdf/paper-index";
+import { type PaperCallout, type PaperFootnote, type PaperIndex, type PaperRef, type PaperVisual } from "@/lib/pdf/paper-index";
 import type { PaperMeta } from "@/lib/pdf/add-paper";
 import { track } from "@/lib/telemetry";
 import type { Rect } from "@/lib/types";
 import type { StickyPin } from "./StickyPins";
 
 export type XRayAnchor = {
-  target: string; // "figure:2" | "table:1" | "equation:4" | "callout:theorem:1" | "ref:12,14" | "author:vaswani:2017"
+  target: string; // "figure:2" | "table:1" | "equation:4" | "callout:theorem:1" | "footnote:3@12" | "ref:12,14" | "author:vaswani:2017"
   sourcePage: number;
   x: number; // viewport clientX center
   top: number; // viewport clientY top of token
@@ -39,6 +39,7 @@ export function PaperXRayPeek({
   onPin,
   onExplainVisual,
   onAskRef,
+  onAskNote,
   onAddPaper,
 }: {
   anchor: XRayAnchor;
@@ -54,6 +55,7 @@ export function PaperXRayPeek({
   onPin: (pin: StickyPin) => void;
   onExplainVisual: (item: PaperVisual | PaperCallout, image: string | null) => void;
   onAskRef: (ref: PaperRef, sourcePage: number) => void;
+  onAskNote: (note: PaperFootnote, sourcePage: number) => void;
   onAddPaper?: (paper: PaperMeta) => Promise<void>;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -74,6 +76,7 @@ export function PaperXRayPeek({
           ? (index.equations.get(rest) ?? null)
           : null;
   const callout: PaperCallout | null = kind === "callout" ? (index.callouts.get(rest) ?? null) : null;
+  const note: PaperFootnote | null = kind === "footnote" ? (index.footnotes.get(rest.split("@")[0])?.find((n) => n.id === anchor.target) ?? null) : null;
   const refs: PaperRef[] =
     kind === "ref"
       ? rest
@@ -122,13 +125,13 @@ export function PaperXRayPeek({
     setPos({ left, top, originX, placeAbove });
   }, [anchor, cropUrl, hostRef]);
 
-  if (!visualOrCallout && !refs.length) return null;
+  if (!visualOrCallout && !note && !refs.length) return null;
 
   return (
     <div
       ref={cardRef}
       role="dialog"
-      aria-label={visualOrCallout ? `Preview of ${visualOrCallout.label}` : "Citation preview"}
+      aria-label={visualOrCallout ? `Preview of ${visualOrCallout.label}` : note ? `Preview of ${note.label}` : "Citation preview"}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
       style={
@@ -168,6 +171,20 @@ export function PaperXRayPeek({
           }}
           onExplain={() => {
             onExplainVisual(visualOrCallout, cropUrl);
+            onClose();
+          }}
+        />
+      ) : note ? (
+        <NotePeek
+          note={note}
+          busy={busy}
+          onClose={onClose}
+          onJump={() => {
+            onJump(note.page);
+            onClose();
+          }}
+          onAsk={() => {
+            onAskNote(note, anchor.sourcePage);
             onClose();
           }}
         />
@@ -270,6 +287,33 @@ function VisualPeek({
   );
 }
 
+// A footnote or endnote, read without losing the sentence it hangs from.
+function NotePeek({ note, busy, onClose, onJump, onAsk }: { note: PaperFootnote; busy: boolean; onClose: () => void; onJump: () => void; onAsk: () => void }) {
+  return (
+    <div>
+      <div className="flex items-center gap-2 border-b border-line bg-paper px-3 py-2 text-xs">
+        <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-[11px] font-medium text-on-ink">{note.label}</span>
+        <span className="font-mono text-muted">
+          {note.end ? "Endnote" : "Footnote"} · p. {note.page}
+        </span>
+        <span className="flex-1" />
+        <button type="button" onClick={onClose} aria-label="Close note" className="rounded px-1 text-muted hover:text-ink">
+          ✕
+        </button>
+      </div>
+      <p className="max-h-60 overflow-y-auto px-3.5 py-3 text-sm leading-relaxed">{note.text}</p>
+      <div className="flex items-center gap-1.5 border-t border-line bg-paper px-3 py-2">
+        <button type="button" onClick={onJump} className="rounded-md border border-ink/30 bg-panel px-2.5 py-1 text-xs font-medium transition hover:border-ink">
+          Jump to p. {note.page}
+        </button>
+        <button type="button" disabled={busy} onClick={onAsk} className="ml-auto rounded-md border border-ink/30 bg-panel px-2.5 py-1 text-xs font-medium transition hover:border-ink disabled:opacity-40">
+          Explain
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RefPeek({
   refs,
   sourcePage,
@@ -359,7 +403,7 @@ function RefPeekCard({
       const paper = json.results?.find((r) => r.paper)?.paper ?? null;
       resolvedCache.set(cacheKey, paper);
       setMeta(paper);
-      if (!paper) setErr("Not found in arXiv, Crossref or OpenAlex.");
+      if (!paper) setErr("Not found in Crossref, PubMed, arXiv or OpenAlex.");
       return paper;
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Lookup failed.");

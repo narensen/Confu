@@ -408,7 +408,7 @@ function nextOf(s: LibrarySession, today: string | null): { label: string; title
   }
   const paper = s.paper?.papers.find((p) => p.status !== "read");
   if (paper) return { label: "Next", title: paper.title, meta: [STATUS_LABEL[paper.status]] };
-  return s.paper?.total ? { label: "Papers", title: "Every paper read", meta: [`${s.paper.total} papers`] } : { label: "Next", title: "Add papers by arXiv ID, DOI or title", meta: [] };
+  return s.paper?.total ? { label: "Papers", title: "Every paper read", meta: [`${s.paper.total} papers`] } : { label: "Next", title: "Add papers by DOI, PMID, arXiv ID or title", meta: [] };
 }
 
 // Where you left off: the session you touched last, the next step in it,

@@ -76,6 +76,8 @@ You need [Bun](https://bun.sh) and a free [Supabase](https://supabase.com) proje
 | `'pro'` | Pro | Hosted Groq key pool (`GROQ_API_KEYS`), up to `PRO_DAILY_TOKENS` per rolling 24 hours |
 | `'admin'` | Owner | Hosted Groq key pool with no daily cap, plus **Settings → Pro members** |
 
+Selling Pro is optional. With the `DODO_*` variables from `.env.example`, `GROQ_API_KEYS` and `SUPABASE_SERVICE_ROLE_KEY` set, Settings shows checkout through [Dodo Payments](https://dodopayments.com), and `/api/billing/webhook` keeps `profiles.role` in step. Without them, billing stays off.
+
 Grant yourself owner access once in the Supabase SQL Editor:
 
 ```sql

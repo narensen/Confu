@@ -4,6 +4,7 @@ import katex from "katex";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
+import { docLens, isLens, LENS, LENSES, type Lens, type PaperActionId } from "@/lib/discipline";
 import {
   nextPaperStatus,
   paperNoteText,
@@ -15,14 +16,14 @@ import {
   type PaperXRay,
 } from "@/lib/paper";
 import type { PaperMeta } from "@/lib/pdf/add-paper";
-import type { PaperCallout, PaperIndex, PaperRef, PaperVisual } from "@/lib/pdf/paper-index";
+import type { PaperCallout, PaperFootnote, PaperIndex, PaperRef, PaperVisual } from "@/lib/pdf/paper-index";
 import type { StickyPin } from "@/components/pdf/StickyPins";
 import { track } from "@/lib/telemetry";
 import type { Rect, SessionDoc } from "@/lib/types";
 import type { SendRequest } from "@/components/workspace/Workspace";
 import { openRecommendPapers } from "./RecommendDialog";
 
-export type PaperTool = "compare" | "related" | "bibtex" | "zotero";
+export type PaperTool = "compare" | "related" | "cite" | "zotero";
 
 type Props = {
   sessionId: string;
@@ -40,6 +41,7 @@ type Props = {
   onJump: (page: number, docId?: string | null) => void;
   onUpdate: (docId: string, patch: Partial<PaperReview>, persist?: boolean) => void;
   onXRaySaved: (docId: string, xray: PaperXRay) => void;
+  onLens: (docId: string, lens: Lens) => void;
   onResearchGoal: (goal: string) => void;
   onAddPapers?: () => void;
   onAddPaperMeta?: (paper: PaperMeta) => Promise<void>;
@@ -53,14 +55,6 @@ type Props = {
 };
 
 type InnerTab = "brief" | "elements" | "notation";
-
-const ROLE_TAG: Record<string, string> = {
-  problem: "Problem",
-  method: "Method",
-  results: "Results",
-  discussion: "Limits",
-  other: "Section",
-};
 
 function renderLatex(sym: string): string {
   try {
@@ -107,6 +101,11 @@ export function PaperPanel(props: Props) {
                 Compare
               </button>
             )}
+            {props.onTool && (
+              <button type="button" onClick={() => props.onTool?.("cite")} className="rounded-md px-2 py-1 text-xs text-muted transition hover:bg-paper hover:text-ink">
+                Cite
+              </button>
+            )}
             {props.onAddPapers && (
               <button type="button" onClick={props.onAddPapers} className="rounded-md border border-ink/30 px-2 py-0.5 text-xs font-medium transition hover:border-ink">
                 + Add
@@ -125,6 +124,7 @@ export function PaperPanel(props: Props) {
           onJump={(p) => props.onJump(p, active.id)}
           onUpdate={props.onUpdate}
           onXRaySaved={props.onXRaySaved}
+          onLens={props.onLens}
           onSend={props.onSend}
           onPinToViewer={props.onPinToViewer}
           onAddPaperMeta={props.onAddPaperMeta}
@@ -152,6 +152,7 @@ function SinglePaperView({
   onJump,
   onUpdate,
   onXRaySaved,
+  onLens,
   onSend,
   onPinToViewer,
   onAddPaperMeta,
@@ -165,6 +166,7 @@ function SinglePaperView({
   onJump: (page: number) => void;
   onUpdate: Props["onUpdate"];
   onXRaySaved: Props["onXRaySaved"];
+  onLens: Props["onLens"];
   onSend: Props["onSend"];
   onPinToViewer: Props["onPinToViewer"];
   onAddPaperMeta?: Props["onAddPaperMeta"];
@@ -173,11 +175,15 @@ function SinglePaperView({
   const [xrayLoading, setXrayLoading] = useState(false);
   const [xrayError, setXrayError] = useState<string | null>(null);
   const xray = doc.meta.xray ?? null;
+  const lens = docLens(doc);
+  // The brief keeps the wording of the lens that wrote it; older ones are STEM.
+  const written = xray?.lens ?? "stem";
+  const glossary = LENS[xray ? written : lens].glossary;
   const status = paperStatus(review);
   const note = paperNoteText(review);
 
   const elementCount = paperIndex
-    ? paperIndex.figures.size + paperIndex.tables.size + paperIndex.equations.size + paperIndex.callouts.size + paperIndex.allRefs.length
+    ? paperIndex.figures.size + paperIndex.tables.size + paperIndex.equations.size + [...paperIndex.callouts.values()].filter((c) => !c.heading).length + [...paperIndex.footnotes.values()].flat().length + paperIndex.allRefs.length
     : 0;
   const notationCount = xray?.notation.length ?? 0;
 
@@ -235,6 +241,17 @@ function SinglePaperView({
                   arXiv:{m.arxiv_id} ↗
                 </a>
               )}
+              {!m.arxiv_id && m.pmid && (
+                <a
+                  href={`https://pubmed.ncbi.nlm.nih.gov/${m.pmid}/`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-[11px] text-muted underline-offset-2 hover:text-ink hover:underline"
+                >
+                  PMID:{m.pmid} ↗
+                </a>
+              )}
+              <LensPicker lens={lens} onPick={(next) => onLens(doc.id, next)} />
             </div>
             <h3 className="mt-1.5 line-clamp-2 font-serif text-lg leading-snug" title={doc.title}>{doc.title}</h3>
             {byline && <p className="mt-0.5 truncate text-xs text-muted">{byline}</p>}
@@ -261,7 +278,7 @@ function SinglePaperView({
             [
               ["brief", "X-Ray", null],
               ["elements", "Elements", elementCount || null],
-              ["notation", "Notation", notationCount || null],
+              ["notation", glossary.tab, notationCount || null],
             ] as const
           ).map(([id, label, count]) => {
             const on = tab === id;
@@ -289,6 +306,7 @@ function SinglePaperView({
         {tab === "brief" && (
           <BriefTab
             doc={doc}
+            lens={lens}
             xray={xray}
             loading={xrayLoading}
             error={xrayError}
@@ -317,10 +335,12 @@ function SinglePaperView({
             onPin={onPinToViewer}
             onExplainVisual={(item) =>
               onSend({
-                action: item.kind === "equation" ? "paper_math" : "paper_intuition",
+                action: item.kind !== "equation" ? "paper_intuition" : lens === "stem" ? "paper_math" : "chat",
                 message: `Explain ${item.label} on p. ${item.page}: ${item.caption}`,
               })
             }
+            calloutsLabel={LENS[lens].callouts}
+            onExplainNote={(n) => onSend({ action: "chat", message: `Explain ${n.label.toLowerCase()} on p. ${n.page} and why the author put it there: ${n.text}` })}
             onExplainCallout={(c) =>
               onSend({
                 action: "paper_intuition",
@@ -333,6 +353,7 @@ function SinglePaperView({
         {tab === "notation" && (
           <NotationTab
             xray={xray}
+            glossary={glossary}
             loading={xrayLoading}
             error={xrayError}
             busy={busy}
@@ -340,8 +361,8 @@ function SinglePaperView({
             onJump={onJump}
             onAskSymbol={(s) =>
               onSend({
-                action: "paper_math",
-                message: `Explain the symbol $${s.symbol}$ (${s.meaning})${s.page ? ` introduced around p. ${s.page}` : ""} and how it connects to the rest of the paper.`,
+                action: written === "stem" ? "paper_math" : "chat",
+                message: `Explain ${glossary.math ? `the symbol $${s.symbol}$` : `“${s.symbol}”`} (${s.meaning})${s.page ? ` introduced around p. ${s.page}` : ""} and how it connects to the rest of the paper.`,
               })
             }
           />
@@ -355,6 +376,7 @@ function SinglePaperView({
 
 function BriefTab({
   doc,
+  lens,
   xray,
   loading,
   error,
@@ -367,6 +389,7 @@ function BriefTab({
   onQuickAction,
 }: {
   doc: SessionDoc;
+  lens: Lens;
   xray: PaperXRay | null;
   loading: boolean;
   error: string | null;
@@ -376,8 +399,10 @@ function BriefTab({
   onJump: (page: number) => void;
   onNote: (value: string) => void;
   onProbe: (q: { title: string; detail: string; page: number | null }) => void;
-  onQuickAction: (action: "paper_intuition" | "paper_math" | "paper_critique" | "paper_feynman" | "paper_followups") => void;
+  onQuickAction: (action: PaperActionId) => void;
 }) {
+  const written: Lens = xray?.lens ?? "stem";
+  const spec = LENS[xray ? written : lens];
   return (
     <div className="space-y-6 px-5 py-5">
       {/* X-Ray Brief */}
@@ -385,7 +410,7 @@ function BriefTab({
         <section className="animate-enter rounded-xl border border-ink bg-paper p-4">
           <p className="font-serif text-lg leading-snug">Instant Paper X-Ray</p>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Distils the core bet, builds a page-linked reading map, extracts the mathematical notation glossary, and flags Reviewer #2 questions. Cached on this paper.
+            {spec.brief.problem}, {spec.brief.method.toLowerCase()} and {spec.brief.evidence.toLowerCase()}, with a page-linked reading map, {spec.glossary.title.toLowerCase()} and {spec.critique.heading.toLowerCase()}. Kept with this paper.
           </p>
           {error && <p className="mt-2.5 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</p>}
           <button
@@ -400,10 +425,18 @@ function BriefTab({
         </section>
       ) : (
         <div className="animate-enter space-y-6">
-          {/* Core Bet */}
+          {written !== lens && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-ink/40 px-3 py-2 text-xs">
+              <span className="text-muted">Written as {LENS[written].name}.</span>
+              <button type="button" disabled={loading || busy} onClick={() => onRun(true)} className="shrink-0 font-medium underline underline-offset-4 hover:opacity-70 disabled:opacity-40">
+                {loading ? "Rewriting…" : `Rewrite for ${LENS[lens].name}`}
+              </button>
+            </div>
+          )}
+          {/* The bottom line, in the lens's words */}
           <section>
             <div className="flex items-center justify-between gap-2">
-              <Eyebrow>Core bet</Eyebrow>
+              <Eyebrow>{spec.brief.lead}</Eyebrow>
               <button
                 type="button"
                 disabled={loading || busy}
@@ -420,19 +453,19 @@ function BriefTab({
             <dl className="mt-3 space-y-2 text-xs leading-relaxed">
               {xray.problem && (
                 <div className="flex gap-2.5">
-                  <dt className="w-16 shrink-0 font-mono text-[11px] text-muted uppercase">Gap</dt>
+                  <dt className="w-24 shrink-0 pt-px font-mono text-[11px] leading-snug text-muted uppercase">{spec.brief.problem}</dt>
                   <dd className="text-ink/85">{xray.problem}</dd>
                 </div>
               )}
               {xray.method && (
                 <div className="flex gap-2.5">
-                  <dt className="w-16 shrink-0 font-mono text-[11px] text-muted uppercase">Trick</dt>
+                  <dt className="w-24 shrink-0 pt-px font-mono text-[11px] leading-snug text-muted uppercase">{spec.brief.method}</dt>
                   <dd className="text-ink/85">{xray.method}</dd>
                 </div>
               )}
               {xray.evidence && (
                 <div className="flex gap-2.5">
-                  <dt className="w-16 shrink-0 font-mono text-[11px] text-muted uppercase">Proof</dt>
+                  <dt className="w-24 shrink-0 pt-px font-mono text-[11px] leading-snug text-muted uppercase">{spec.brief.evidence}</dt>
                   <dd className="text-ink/85">{xray.evidence}</dd>
                 </div>
               )}
@@ -453,7 +486,7 @@ function BriefTab({
                       className="group flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition hover:bg-paper disabled:cursor-default"
                     >
                       <span className="mt-0.5 shrink-0 rounded border border-ink/25 px-1.5 py-px font-mono text-[10px] text-muted uppercase">
-                        {ROLE_TAG[s.role] ?? "Sec"}
+                        {spec.roles[s.role] ?? "Sec"}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm leading-snug font-medium group-hover:underline">{s.title}</span>
@@ -472,7 +505,7 @@ function BriefTab({
           {/* Reviewer #2 Radar */}
           {xray.questions.length > 0 && (
             <section>
-              <Eyebrow>What to question · Reviewer #2</Eyebrow>
+              <Eyebrow>What to question · {spec.critique.heading}</Eyebrow>
               <ul className="mt-2 space-y-2">
                 {xray.questions.map((q, i) => (
                   <li key={`${q.title}-${i}`} className="rounded-xl border border-line bg-panel p-3 transition hover:border-ink/60">
@@ -507,21 +540,14 @@ function BriefTab({
 
       {/* Quick Co-Reader Actions */}
       <section>
-        <Eyebrow>Co-reader lenses</Eyebrow>
+        <Eyebrow>Ask your co-reader</Eyebrow>
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {(
-            [
-              ["paper_intuition", "Deep intuition"],
-              ["paper_math", "Decode math"],
-              ["paper_critique", "Reviewer #2"],
-              ["paper_feynman", "Test me (Feynman)"],
-              ["paper_followups", "Find follow-ups"],
-            ] as const
-          ).map(([action, label]) => (
+          {(Object.entries(LENS[lens].asks) as [PaperActionId, { label: string; hint: string }][]).map(([action, { label, hint }]) => (
             <button
               key={action}
               type="button"
               disabled={busy}
+              title={hint}
               onClick={() => onQuickAction(action)}
               className="rounded-full border border-ink/30 bg-panel px-3 py-1 text-xs font-medium transition hover:border-ink hover:bg-ink hover:text-on-ink disabled:opacity-40"
             >
@@ -553,7 +579,7 @@ function BriefTab({
 
 /* -------------------------------------------------------- elements tab */
 
-type ElemKind = "visuals" | "equations" | "callouts" | "refs";
+type ElemKind = "visuals" | "equations" | "callouts" | "notes" | "refs";
 
 function ElementsTab({
   hasPdf,
@@ -565,6 +591,8 @@ function ElementsTab({
   onPin,
   onExplainVisual,
   onExplainCallout,
+  onExplainNote,
+  calloutsLabel,
   onAddPaperMeta,
 }: {
   hasPdf: boolean;
@@ -576,6 +604,8 @@ function ElementsTab({
   onPin: (pin: StickyPin) => void;
   onExplainVisual: (item: PaperVisual) => void;
   onExplainCallout: (item: PaperCallout) => void;
+  onExplainNote: (item: PaperFootnote) => void;
+  calloutsLabel: string;
   onAddPaperMeta?: (paper: PaperMeta) => Promise<void>;
 }) {
   const [filter, setFilter] = useState<ElemKind>("visuals");
@@ -591,7 +621,8 @@ function ElementsTab({
     [paperIndex],
   );
   const equations = useMemo(() => (paperIndex ? [...paperIndex.equations.values()].sort((a, b) => a.page - b.page) : []), [paperIndex]);
-  const callouts = useMemo(() => (paperIndex ? [...paperIndex.callouts.values()].sort((a, b) => a.page - b.page) : []), [paperIndex]);
+  const callouts = useMemo(() => (paperIndex ? [...paperIndex.callouts.values()].filter((c) => !c.heading).sort((a, b) => a.page - b.page) : []), [paperIndex]);
+  const footnotes = useMemo(() => (paperIndex ? [...paperIndex.footnotes.values()].flat() : []), [paperIndex]);
   const filteredRefs = useMemo(() => {
     if (!paperIndex) return [];
     const q = refQuery.trim().toLowerCase();
@@ -612,7 +643,7 @@ function ElementsTab({
     return (
       <div className="space-y-2 p-5">
         <div className="skeleton h-4 w-36 rounded" />
-        <p className="text-xs text-muted">Scanning PDF pages for figures, equations, and references…</p>
+        <p className="text-xs text-muted">Scanning PDF pages for figures, footnotes, equations and references…</p>
       </div>
     );
   }
@@ -673,18 +704,21 @@ function ElementsTab({
   const pills: [ElemKind, string, number][] = [
     ["visuals", "Figs & Tables", visuals.length],
     ["equations", "Equations", equations.length],
-    ["callouts", "Theorems", callouts.length],
+    ["callouts", calloutsLabel, callouts.length],
+    ["notes", "Footnotes", footnotes.length],
     ["refs", "References", paperIndex.allRefs.length],
   ];
+  // A kind this document has none of isn't offered (figures always are, as the start).
+  const shown = pills.filter(([id, , n]) => n > 0 || id === "visuals" || id === filter);
 
   return (
     <div className="space-y-4 px-5 py-4">
       <p className="text-xs leading-relaxed text-muted">
-        Extracted locally from the PDF. Hover any reference, figure, or equation in the paper to peek at it — or pin it floating while you scroll.
+        Extracted locally from the PDF. Hover any reference, footnote, figure or equation in the paper to peek at it, or pin it floating while you scroll.
       </p>
 
       <div className="flex flex-wrap gap-1.5">
-        {pills.map(([id, label, count]) => (
+        {shown.map(([id, label, count]) => (
           <button
             key={id}
             type="button"
@@ -808,7 +842,7 @@ function ElementsTab({
 
       {filter === "callouts" && (
         callouts.length === 0 ? (
-          <p className="text-xs text-muted">No theorems, lemmas, definitions, or algorithms detected.</p>
+          <p className="text-xs text-muted">No numbered boxes, sections or theorems detected.</p>
         ) : (
           <ul className="space-y-2">
             {callouts.map((c) => (
@@ -840,6 +874,27 @@ function ElementsTab({
             ))}
           </ul>
         )
+      )}
+
+      {filter === "notes" && (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
+          {footnotes.map((n) => (
+            <li key={n.id} className="flex items-start gap-2.5 px-3 py-2.5 text-xs">
+              <span className="shrink-0 rounded bg-ink px-1.5 py-px font-mono text-[11px] font-medium text-on-ink">{n.num}</span>
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-4 leading-relaxed text-ink/85">{n.text}</p>
+                <div className="mt-1 flex items-center gap-2.5 text-[11px]">
+                  <button type="button" onClick={() => onJump(n.page)} className="font-mono text-muted hover:text-ink hover:underline">
+                    p. {n.page}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => onExplainNote(n)} className="text-muted hover:text-ink hover:underline disabled:opacity-40">
+                    Explain
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
 
       {filter === "refs" && (
@@ -896,6 +951,7 @@ function ElementsTab({
 
 function NotationTab({
   xray,
+  glossary,
   loading,
   error,
   busy,
@@ -904,6 +960,7 @@ function NotationTab({
   onAskSymbol,
 }: {
   xray: PaperXRay | null;
+  glossary: (typeof LENS)[Lens]["glossary"];
   loading: boolean;
   error: string | null;
   busy: boolean;
@@ -923,13 +980,13 @@ function NotationTab({
     return (
       <div className="p-5">
         <div className="rounded-xl border border-ink bg-paper p-4">
-          <p className="font-serif text-lg leading-snug">Symbol &amp; Notation Decoder</p>
+          <p className="font-serif text-lg leading-snug">{glossary.title}</p>
           <p className="mt-1 text-xs leading-relaxed text-muted">
-            Extracts every key symbol, variable and loss term in this paper with plain-English meanings and the exact page where it&apos;s defined.
+            {glossary.about}
           </p>
           {error && <p className="mt-2 text-xs text-danger">{error}</p>}
           <button type="button" disabled={loading || busy} onClick={onRun} className={`${buttonClass} mt-3 w-full py-2 text-xs`}>
-            {loading ? "Extracting notation…" : "Build notation cheat sheet"}
+            {loading ? "Reading the paper…" : glossary.build}
           </button>
         </div>
       </div>
@@ -939,7 +996,7 @@ function NotationTab({
   if (!xray.notation.length) {
     return (
       <div className="p-5 text-xs leading-relaxed text-muted">
-        No heavy mathematical notation was extracted for this paper. You can still select any equation or term in the PDF and press <b className="text-ink">Math</b>.
+        {glossary.empty}
       </div>
     );
   }
@@ -950,24 +1007,28 @@ function NotationTab({
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search symbols or meanings…"
-          aria-label="Search notation"
+          placeholder="Search terms or meanings…"
+          aria-label={`Search ${glossary.tab.toLowerCase()}`}
           className={`${inputClass} py-1.5 text-xs`}
         />
       )}
       <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
         {items.map((item, i) => (
           <li key={`${item.symbol}-${i}`} className="group flex items-start gap-3 px-3 py-2.5">
-            <span
-              className="mt-0.5 flex min-w-14 shrink-0 items-center justify-center rounded-md border border-line bg-paper px-2 py-1 text-sm"
-              dangerouslySetInnerHTML={{ __html: renderLatex(item.symbol) }}
-            />
+            {glossary.math ? (
+              <span
+                className="mt-0.5 flex min-w-14 shrink-0 items-center justify-center rounded-md border border-line bg-paper px-2 py-1 text-sm"
+                dangerouslySetInnerHTML={{ __html: renderLatex(item.symbol) }}
+              />
+            ) : (
+              <span className="mt-0.5 w-28 shrink-0 text-xs leading-snug font-medium break-words">{item.symbol}</span>
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-xs leading-relaxed text-ink">{item.meaning}</p>
               <div className="mt-1 flex items-center gap-2 text-[11px]">
                 {item.page && (
                   <button type="button" onClick={() => onJump(item.page!)} className="font-mono text-muted hover:text-ink hover:underline">
-                    Defined p. {item.page}
+                    p. {item.page}
                   </button>
                 )}
                 <button
@@ -1038,7 +1099,7 @@ function PaperListView(props: Props & { active?: SessionDoc; onOpenPaper: (docId
                 value={goal}
                 maxLength={4000}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder="e.g. Comparing RL post-training methods for reasoning models"
+                placeholder="e.g. Does early vasopressor use improve survival in septic shock?"
                 className={`${inputClass} resize-y text-xs leading-relaxed`}
               />
               <div className="flex justify-end gap-1.5">
@@ -1081,7 +1142,7 @@ function PaperListView(props: Props & { active?: SessionDoc; onOpenPaper: (docId
               [
                 ["compare", "Compare"],
                 ["related", "Related work"],
-                ["bibtex", "BibTeX"],
+                ["cite", "Cite"],
                 ["zotero", "Zotero"],
               ] as const
             ).map(([t, label]) => (
@@ -1102,7 +1163,7 @@ function PaperListView(props: Props & { active?: SessionDoc; onOpenPaper: (docId
       {/* Papers list */}
       <section className="px-5 py-4">
         {docs.length === 0 ? (
-          <p className="text-sm text-muted">Add papers by arXiv ID, DOI, link, title, or PDF to start reading.</p>
+          <p className="text-sm text-muted">Add papers by DOI, PMID, arXiv ID, link, title or PDF to start reading.</p>
         ) : (
           <ul className="space-y-1.5">
             {docs.map((d) => {
@@ -1160,5 +1221,29 @@ function StatusDot({ status }: { status: PaperStatus }) {
         status === "read" ? "bg-ok" : status === "reading" ? "bg-brand border border-ink/40" : "border border-ink/40 bg-transparent"
       }`}
     />
+  );
+}
+
+// Which field's questions this paper is read with. Detected on its own; the
+// student can change it, and the choice is kept with the paper.
+function LensPicker({ lens, onPick }: { lens: Lens; onPick: (lens: Lens) => void }) {
+  return (
+    <label className="relative ml-auto shrink-0" title="The field this is read as. It sets the brief, the glossary and the quick requests.">
+      <span className="sr-only">Reading lens</span>
+      <select
+        value={lens}
+        onChange={(e) => isLens(e.target.value) && onPick(e.target.value)}
+        className="h-6 max-w-40 cursor-pointer appearance-none truncate rounded-md border border-ink/25 bg-panel pr-5 pl-2 text-[11px] font-medium outline-none transition hover:border-ink focus-visible:border-ink"
+      >
+        {LENSES.map((l) => (
+          <option key={l} value={l}>
+            {LENS[l].name}
+          </option>
+        ))}
+      </select>
+      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 text-muted">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </label>
   );
 }

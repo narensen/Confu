@@ -5,7 +5,9 @@ import Link from "next/link";
 import { GroqKeyForm } from "@/components/keys/GroqKeyForm";
 import { LocalModelCard } from "@/components/workspace/LocalModelCard";
 import { toast } from "@/components/dialogs";
+import { UpgradeButtons } from "@/components/settings/PlanButtons";
 import { Eyebrow } from "@/components/ui";
+import type { Currency } from "@/lib/plans";
 import type { KeyInfo } from "@/lib/groq-keys";
 import { activateBrowserTutor } from "@/lib/harness-client";
 
@@ -15,11 +17,13 @@ import { activateBrowserTutor } from "@/lib/harness-client";
 export function KeyGate({
   sessionId,
   notice,
+  proCurrency,
   onSaved,
   onClose,
 }: {
   sessionId: string;
   notice: string | null;
+  proCurrency?: Currency | null;
   onSaved: (info: KeyInfo) => void;
   onClose?: () => void;
 }) {
@@ -40,7 +44,7 @@ export function KeyGate({
             <Eyebrow>Start studying</Eyebrow>
             <h2 className="mt-1 font-serif text-2xl leading-tight">Pick how your tutor runs</h2>
             <p className="mt-1.5 text-sm leading-relaxed text-muted">
-              Run a tiny SOTA model free inside your browser with no API key, or connect your own Groq key for cloud speed &amp; vision.
+              Run a small open model free inside your browser, with no API key. Or add your own Groq key for a faster tutor that also reads figures.
             </p>
           </header>
 
@@ -136,6 +140,14 @@ export function KeyGate({
                 </Link>
                 .
               </p>
+            </div>
+          )}
+
+          {proCurrency && (
+            <div className="border-t border-line pt-5">
+              <p className="text-sm font-medium">Rather not set anything up?</p>
+              <p className="mt-1 mb-3 text-sm leading-relaxed text-muted">Pro runs the fast tutor on our keys, in every session.</p>
+              <UpgradeButtons currency={proCurrency} stacked />
             </div>
           )}
         </div>

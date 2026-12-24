@@ -3,6 +3,8 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { cancelSubscription } from "@/lib/billing/dodo";
+import { logError } from "@/lib/log";
 import { requireUser } from "@/lib/dal";
 import { createClient } from "@/lib/supabase/server";
 
@@ -78,6 +80,18 @@ export async function deleteAccount(confirmText: string): Promise<ActionResult> 
   const user = await requireUser();
   if (confirmText.trim() !== "DELETE") return { ok: false, error: 'Type DELETE to confirm.' };
   const supabase = await createClient();
+
+  // Stop the money first: a deleted account must never go on being charged.
+  const { data: paid } = await supabase.from("profiles").select("dodo_subscription_id").eq("id", user.id).maybeSingle();
+  const subscription = (paid as { dodo_subscription_id?: string | null } | null)?.dodo_subscription_id;
+  if (subscription) {
+    try {
+      await cancelSubscription(subscription);
+    } catch (err) {
+      logError("Couldn't cancel a subscription before deleting the account", err);
+      return { ok: false, error: "Couldn't cancel your Pro subscription, so nothing was deleted. Cancel it under Plan, then try again." };
+    }
+  }
   const bucket = supabase.storage.from("documents");
 
   for (const folder of [user.id, `${user.id}/highlights`]) {

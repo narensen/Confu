@@ -7,6 +7,9 @@ import type { OutlineItem, Rect } from "@/lib/types";
 //   - Figures & Tables (with caption + smart crop Rect)
 //   - Numbered Equations (with crop Rect)
 //   - Theorems, Lemmas, Definitions, Algorithms
+//   - Schemes, Plates, Maps, Exhibits, Charts, Boxes and Panels
+//   - Statute sections, Articles and cited cases
+//   - Footnotes and endnotes, and the raised numbers that point to them
 //   - Bibliography / References (numbered [14] and Author-Year)
 //   - Fallback section headings (when a PDF has no embedded outline)
 // Zero AI, zero network, cached per document.
@@ -42,6 +45,18 @@ export type PaperCallout = {
   page: number;
   snippet: string;
   rect: Rect;
+  // A plain numbered heading ("3.2 Method"): "Section 3.2" can be peeked at,
+  // but it isn't listed among the boxes.
+  heading?: boolean;
+};
+
+export type PaperFootnote = {
+  id: string; // "footnote:3@12": number and page
+  num: string;
+  label: string; // "Note 3"
+  page: number;
+  text: string;
+  end: boolean; // from a Notes section at the back
 };
 
 export type PaperRef = {
@@ -64,6 +79,8 @@ export type PaperIndex = {
   refs: Map<string, PaperRef>; // by ref number "14"
   authorRefs: Map<string, PaperRef[]>; // by "surname:year"
   allRefs: PaperRef[];
+  footnotes: Map<string, PaperFootnote[]>; // by number; numbering can restart on every page
+  markers: Map<string, string>; // "page:item" of a raised number in the text -> what it points to
   sections: OutlineItem[];
   pageCount: number;
   twoCol: boolean;
@@ -78,6 +95,8 @@ export function emptyPaperIndex(pageCount = 0): PaperIndex {
     refs: new Map(),
     authorRefs: new Map(),
     allRefs: [],
+    footnotes: new Map(),
+    markers: new Map(),
     sections: [],
     pageCount,
     twoCol: false,
@@ -105,11 +124,42 @@ const clampRect = (r: Rect): Rect => {
 
 // Reconstruct clean visual lines on one page, handling 1-column and 2-column
 // academic layouts cleanly.
-async function extractPageLines(page: PdfPageProxy, pageNumber: number): Promise<{ lines: Line[]; twoCol: boolean }> {
+// weak: a lone number set on the line itself (some PDFs lose the raise), which
+// only counts when this page has a note by that number.
+type Raised = { page: number; item: number; spec: string; weak?: boolean };
+type Item = { item: number; str: string; font: string };
+const UNIT_TAIL = /(?:^|[\s\d(/·])(?:[munpckd]?m|[mkµμn]?g|s|h|L|dL|mL|kPa|cd|mol|K|Hz|J|N|W|V|A)$/;
+
+async function extractPageLines(page: PdfPageProxy, pageNumber: number): Promise<{ lines: Line[]; twoCol: boolean; raised: Raised[]; items: Item[] }> {
   const vp = page.getViewport({ scale: 1 });
   const content = await page.getTextContent();
   type Span = { str: string; x: number; y: number; w: number; h: number; fontSize: number };
   const spans: Span[] = [];
+
+  // Raised small numbers after a word or its punctuation are note or citation
+  // marks. After a single letter or a unit they are powers (x², cm²), left alone.
+  const raised: Raised[] = [];
+  const items: Item[] = [];
+  let before: { str: string; size: number; base: number } | null = null;
+  content.items.forEach((raw, item) => {
+    const it = raw as PdfTextItem;
+    if (typeof it?.str !== "string" || !it.str.trim() || !Array.isArray(it.transform) || it.transform.length < 6) return;
+    const size = Math.max(Math.abs(it.transform[3]), Math.abs(it.transform[0]));
+    const base = it.transform[5];
+    const spec = it.str.trim();
+    items.push({ item, str: it.str, font: String((it as { fontName?: string }).fontName ?? "") });
+    if (before && /^\d{1,3}(?:\s*[,–\-]\s*\d{1,3})*,?$/.test(spec) && size < before.size * 0.82 && base > before.base + before.size * 0.12 && base < before.base + before.size) {
+      const tail = before.str.trimEnd();
+      if ((/[A-Za-z]{2,}$/.test(tail) && !UNIT_TAIL.test(tail)) || /[A-Za-z)\]”"’'][.,;:?!)”"’']*$/.test(tail.replace(/(?:^|\s)[A-Za-z]$/, "")) ) {
+        raised.push({ page: pageNumber, item, spec: spec.replace(/,$/, "") });
+      }
+      return; // the word before stays the reference for "1" "," "2"
+    }
+    if (before && /^\d{1,3}$/.test(spec) && base === before.base && /[A-Za-z)\]”"’'][.,;:?!)”"’']*$/.test(before.str.trimEnd())) {
+      raised.push({ page: pageNumber, item, spec, weak: true });
+    }
+    before = { str: it.str, size, base };
+  });
 
   for (const raw of content.items) {
     const it = raw as PdfTextItem;
@@ -123,7 +173,7 @@ async function extractPageLines(page: PdfPageProxy, pageNumber: number): Promise
     if (y < -0.05 || y > 1.05) continue;
     spans.push({ str: it.str, x, y, w, h, fontSize });
   }
-  if (!spans.length) return { lines: [], twoCol: false };
+  if (!spans.length) return { lines: [], twoCol: false, raised, items };
 
   // Detect 2-column layout: substantial text strictly left of 0.49 and right of 0.51,
   // with few spans crossing the center gutter (0.485..0.515).
@@ -200,7 +250,7 @@ async function extractPageLines(page: PdfPageProxy, pageNumber: number): Promise
   };
 
   if (!twoCol) {
-    return { lines: groupBucket(spans, "full"), twoCol: false };
+    return { lines: groupBucket(spans, "full"), twoCol: false, raised, items };
   }
 
   // Split spans into full-width bands (title/abstract/wide figures/tables) and columns.
@@ -243,17 +293,43 @@ async function extractPageLines(page: PdfPageProxy, pageNumber: number): Promise
     ...groupBucket(right, "right"),
     ...groupBucket(bottomFull, "full"),
   ];
-  return { lines, twoCol: true };
+  return { lines, twoCol: true, raised, items };
 }
 
 const FIG_CAP = /^(?:Figure|Fig\.?)\s*(\d+[a-z]?)\s*[:.\-–—]?\s*(.*)$/i;
 const TAB_CAP = /^(?:Table|Tab\.?)\s*(\d+[a-z]?|[IVX]+)\s*[:.\-–—]?\s*(.*)$/i;
 const CALLOUT_RE = /^(Theorem|Lemma|Proposition|Corollary|Definition|Algorithm)\s+(\d+(?:\.\d+)?)\b[.:]?\s*(.*)$/i;
+// Numbered pictures other than figures. The caption sits under a scheme, plate
+// or map like a figure's, and usually over an exhibit or chart like a table's.
+const PLATE_RE = /^(Scheme|Plate|Map|Exhibit|Chart)\s+(\d+(?:[.\-]\d+)?[a-z]?|[IVX]+|[A-Z])\b\s*[:.\-–—|]?\s*(.*)$/;
+// Boxes and panels: a heading with its text underneath.
+const BOX_RE = /^(Box|Panel|BOX|PANEL)\s+(\d+(?:\.\d+)?|[A-Z])\b\s*[:.\-–—|]?\s*(.*)$/;
+// "§ 1983. Civil action…", "Section 12. Title", "Article 5. Right to…"
+const STATUTE_RE = /^(§{1,2}|Sec(?:tion|\.)|SECTION|Art(?:icle|\.)|ARTICLE)\s*(\d+[a-z]?(?:[.\-]\d+)*(?:\([a-z0-9]{1,3}\))*|[IVX]+)(?:\s*[.:–—]\s*(?=[A-Z“"(\[])|\s+(?=[A-Z“"][a-z]+(?:\s\w+){0,8}$)|$)(.*)$/;
+// A case with its report: "Brown v. Board of Education, 347 U. S. 483 (1954)"
+const PARTY = "[A-Z][\\w.'’&-]*(?:\\s+(?:[A-Z][\\w.'’&-]*|of|the|and|for|ex|rel\\.|&))*(?:,\\s+(?:Publishers|Inc|LLC|Ltd|Corp|Co|L\\.\\s?P)\\b\\.?)*";
+const CASE_RE = new RegExp(`(${PARTY})\\s+v\\.?\\s+(${PARTY}),\\s+(\\d+\\s+[A-Z][\\w. ’']{0,18}?\\s*\\d+[^()]{0,40}\\((?:[^()]{0,24}\\s)?\\d{4}\\)|\\[\\d{4}\\]\\s+\\d*\\s*[A-Z][\\w. ]{0,16}\\d+)`, "g");
+const NOTES_HEADING = /^(?:end)?notes$/i;
 const EQ_NUM_RE = /\(\s*(\d{1,3}(?:\.\d{1,2})?|[A-Z]\.\d{1,2})\s*\)$/;
 const MATH_HINT = /[=∑∫∈→←≤≥≠≈×·±∞∂∇λαβγδεθλμσφψωπσ^_]|(?:\b(?:log|exp|min|max|arg|lim|sum|softmax|KL|loss|Pr|Var)\b)/i;
 const SEC_HEADING = /^(\d{1,2}(?:\.\d{1,2})?|[A-G](?:\.\d{1,2})?)\s+([A-Z][A-Za-z0-9\-:,/()&' ]{2,72})$/;
 const REF_HEADING = /^(?:\d{1,2}\.?\s+)?(references|bibliography|works cited)$/i;
 const APPENDIX_HEADING = /^(?:appendix\b|[A-G]\.?\s+(?:appendix|proof|additional|supplementary|experimental))/i;
+
+const SMALL = new Set(["of", "the", "and", "for", "in", "ex", "rel", "inc", "llc", "ltd", "corp", "co", "lp", "publishers"]);
+// "Brown v. Board of Education" -> "brown:board", however long either name is.
+function caseKey(a: string, b: string): string {
+  const words = (x: string) => x.toLowerCase().replace(/[^a-z\s'-]/g, "").split(/\s+/).filter((w) => w && !SMALL.has(w));
+  const first = words(a);
+  return `${first[first.length - 1] ?? ""}:${words(b)[0] ?? ""}`; // "Inc." and the like are dropped: every other company has one
+}
+
+// The kind and number a reference names, in the form callouts are keyed by.
+function namedKey(kind: string, num: string): string {
+  const k = kind.toLowerCase().replace(/\.$/, "");
+  const type = k.startsWith("§") || k.startsWith("sec") ? "section" : k.startsWith("art") ? "article" : k;
+  return `${type}:${num.toLowerCase()}`;
+}
 
 function colBounds(col: Col, line: Line): { x: number; w: number } {
   if (col === "left" && line.x + line.w <= 0.52) return { x: 0.03, w: 0.475 };
@@ -530,6 +606,8 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
   const index = emptyPaperIndex(pdf.numPages);
   const maxScan = Math.min(pdf.numPages, 90);
   const allLines: Line[] = [];
+  const raised: Raised[] = [];
+  const pageItems = new Map<number, Item[]>();
   let twoColPages = 0;
   let scannedPages = 0;
 
@@ -537,7 +615,9 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
     if (signal?.aborted) return index;
     try {
       const page = await pdf.getPage(p);
-      const { lines, twoCol } = await extractPageLines(page, p);
+      const { lines, twoCol, raised: marks, items } = await extractPageLines(page, p);
+      pageItems.set(p, items);
+      raised.push(...marks);
       scannedPages++;
       if (twoCol) twoColPages++;
       allLines.push(...lines);
@@ -631,6 +711,47 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
           }
         }
 
+        // Schemes, plates, maps, exhibits and charts; boxes and panels; statute sections and articles.
+        const plate = l.text.length >= 8 ? l.text.match(PLATE_RE) : null;
+        const box = plate ? null : l.text.match(BOX_RE);
+        const law = plate || box || l.text.length < 6 ? null : l.text.match(STATUTE_RE);
+        const named = plate ?? box ?? law;
+        // Prose that merely starts with "Section 4 shows…" isn't the section itself.
+        const running = named && /^(?:shows?|is|are|was|and|or|of|to|in|we|the|that|presents?|describes?|provides|requires|does|did|has|have|applies|above|below|et)\b/.test(named[3]);
+        if (named && !running) {
+          const key = namedKey(named[1], named[2]);
+          const subtype = key.startsWith("section:") ? "Section" : key.startsWith("article:") ? "Article" : named[1][0].toUpperCase() + named[1].slice(1).toLowerCase();
+          const known = index.callouts.get(key);
+          if (!known || known.heading) {
+            const parts = [l.text];
+            let end = i;
+            const most = plate ? 4 : box ? 14 : 8;
+            while (end + 1 < lines.length && end - i < most) {
+              const nxt = lines[end + 1];
+              if (nxt.col !== l.col || nxt.y - (lines[end].y + lines[end].h) > 0.024 || STATUTE_RE.test(nxt.text)) break;
+              parts.push(nxt.text);
+              end++;
+            }
+            const { x, w } = colBounds(l.col, l);
+            const y0 = Math.max(0.03, l.y - 0.01);
+            const y1 = Math.min(0.97, lines[end].y + lines[end].h + 0.015);
+            index.callouts.set(key, {
+              id: `callout:${key}`,
+              subtype,
+              num: named[2],
+              label: named[1].startsWith("§") ? `§ ${named[2]}` : `${subtype} ${named[2]}`,
+              page: p,
+              snippet: parts.join(" ").slice(0, 600),
+              rect: plate
+                ? /^(?:Exhibit|Chart)$/.test(subtype)
+                  ? computeTableRect(lines, i, end)
+                  : computeFigureRect(lines, i, end)
+                : clampRect({ x, y: y0, w, h: Math.max(0.08, y1 - y0) }),
+            });
+          }
+          if (plate || box) continue;
+        }
+
         // Numbered equation: right-edge "(1)", "(2)", "(A.1)"
         const em = l.text.match(EQ_NUM_RE);
         if (em && l.y > 0.05 && l.y < 0.94) {
@@ -681,6 +802,24 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
               const level = sm[1].includes(".") ? 1 : 0;
               if (!index.sections.some((s) => s.title === title) && index.sections.length < 40) {
                 index.sections.push({ title, page: p, level });
+                // "Section 3.2" in the text opens this heading and what follows it.
+                const key = `section:${sm[1].toLowerCase()}`;
+                if (!index.callouts.has(key)) {
+                  const { x, w } = colBounds(l.col, l);
+                  const after = lines.slice(i + 1, i + 9).filter((n) => n.col === l.col && n.y > l.y && n.y - l.y < 0.2);
+                  const last = after[after.length - 1] ?? l;
+                  const y0 = Math.max(0.03, l.y - 0.01);
+                  index.callouts.set(key, {
+                    id: `callout:${key}`,
+                    subtype: "Section",
+                    num: sm[1],
+                    label: `Section ${sm[1]}`,
+                    page: p,
+                    snippet: [title, ...after.map((n) => n.text)].join(" ").slice(0, 600),
+                    rect: clampRect({ x, y: y0, w, h: Math.max(0.08, last.y + last.h + 0.012 - y0) }),
+                    heading: true,
+                  });
+                }
               }
             }
           }
@@ -717,7 +856,182 @@ export async function buildPaperIndex(pdf: PdfDocProxy, signal?: AbortSignal): P
     index.allRefs = parsed.allRefs;
   }
 
+  indexFootnotes(allLines, index, refStart >= 0 ? refStart : allLines.length, raised);
+  indexCases(allLines, index);
+  markCases(pageItems, index);
+
+  // Point each raised number at its note: this page's footnote first, then the
+  // endnotes, then a numbered bibliography (the usual style in medicine).
+  // On the first page, the raised numbers after the authors are affiliations.
+  const opening = pageItems.get(1)?.find((it) => /^\s*(?:abstract|summary|background|introduction)\b/i.test(it.str))?.item ?? 0;
+  for (const m of raised) {
+    const nums = parseRefNumbers(m.spec);
+    const note = nums.length === 1 ? findNote(index, nums[0], m.page) : null;
+    if (m.weak && note?.page !== m.page) continue;
+    if (note) {
+      index.markers.set(`${m.page}:${m.item}`, note.id);
+      continue;
+    }
+    const cited = nums.filter((n) => index.refs.has(n));
+    if (cited.length && !(m.page === 1 && m.item < opening)) index.markers.set(`${m.page}:${m.item}`, `ref:${cited.join(",")}`);
+  }
+
   return index;
+}
+
+/* ------------------------------------------------- footnotes and cases */
+
+// Case names are set in italics, so a PDF stores them in pieces: "Washington",
+// "v", ". Glucksberg,". Link the pieces, and the short form ("Glucksberg").
+function markCases(pages: Map<number, Item[]>, index: PaperIndex) {
+  const short = new Map<string, string>();
+  for (const key of index.callouts.keys()) {
+    if (!key.startsWith("case:")) continue;
+    for (const name of key.slice(5).split(":")) if (name.length > 2 && !/^(?:united|state|people|board|city|county|department)$/.test(name) && !short.has(name)) short.set(name, key);
+  }
+  if (!short.size) return;
+  const name = /([A-Z][\w.'’&-]*(?:\s+(?:[A-Z][\w.'’&-]*|of|the|&))*(?:\s?,\s+(?:Publishers|Inc|LLC|Ltd|Corp|Co)\b\.?)*)\s+v\s*\.?\s+([A-Z][\w'’&-]*)/g;
+  for (const [page, items] of pages) {
+    let text = "";
+    const spans = items.map((it) => {
+      const from = text.length;
+      text += it.str;
+      const span = { ...it, from, to: text.length };
+      text += " ";
+      return span;
+    });
+    for (const m of text.matchAll(name)) {
+      const key = `case:${caseKey(m[1], m[2])}`;
+      if (!index.callouts.has(key)) continue;
+      const from = m.index ?? 0;
+      // Only the pieces of the name itself: a heading run into it ("Syllabus") isn't a link.
+      const plain = (x: string) => x.toLowerCase().replace(/[^a-z]/g, "");
+      const label = plain(index.callouts.get(key)!.label);
+      for (const s of spans) {
+        if (s.from >= from && s.to <= from + m[0].length + 2 && plain(s.str) && label.includes(plain(s.str))) index.markers.set(`${page}:${s.item}`, `callout:${key}`);
+      }
+    }
+    spans.forEach((s, i) => {
+      const key = short.get(s.str.trim().toLowerCase());
+      if (key && /^[A-Z]/.test(s.str.trim()) && (spans[i - 1]?.font !== s.font || spans[i + 1]?.font !== s.font)) index.markers.set(`${page}:${s.item}`, `callout:${key}`);
+    });
+  }
+}
+
+const NOTE_START = /^(\d{1,3})(?!\s*(?:st|nd|rd|th)\b)\s*[.)]?\s*(?=[A-Za-z“"'‘(\[§])(.{8,})$/;
+
+const pushNote = (index: PaperIndex, num: string, page: number, text: string, end: boolean) => {
+  const list = index.footnotes.get(num) ?? [];
+  if (list.some((n) => n.page === page)) return;
+  list.push({ id: `footnote:${num}@${page}`, num, label: `Note ${num}`, page, text: text.replace(/(\w)- (?=[a-z])/g, "$1").slice(0, 1400), end });
+  index.footnotes.set(num, list);
+};
+
+function indexFootnotes(all: Line[], index: PaperIndex, bodyEnd: number, raised: Raised[]) {
+  const marks = new Set(raised.map((m) => `${m.page}:${m.spec}`));
+  // The size body text is set in: the larger of the common sizes, since a law
+  // review page can hold more footnote than text.
+  const chars = new Map<number, number>();
+  let total = 0;
+  for (const l of all.slice(0, bodyEnd)) {
+    const size = Math.round(l.fontSize * 2) / 2;
+    chars.set(size, (chars.get(size) ?? 0) + l.text.length);
+    total += l.text.length;
+  }
+  const body = Math.max(0, ...[...chars].filter(([, n]) => n >= total * 0.18).map(([size]) => size));
+  if (!body) return;
+
+  const byPage = new Map<number, Line[]>();
+  for (const l of all.slice(0, bodyEnd)) byPage.set(l.page, [...(byPage.get(l.page) ?? []), l]);
+  const tables = [...index.tables.values()];
+  let last = 0;
+  for (const [page, lines] of byPage) {
+    for (const col of ["full", "left", "right"] as const) {
+      const mine = lines.filter((l) => l.col === col).sort((a, b) => a.y - b.y);
+      // The run of small type at the foot of the column.
+      let top = mine.length;
+      while (top > 0 && (mine[top - 1].fontSize <= body * 0.94 || mine[top - 1].y > 0.93 || mine[top - 1].text.length < 4)) top--;
+      const inTable = (l: Line) => tables.some((t) => t.page === page && l.y >= t.rect.y && l.y <= t.rect.y + t.rect.h && l.x + l.w > t.rect.x && l.x < t.rect.x + t.rect.w);
+      const zone = mine.slice(top).filter((l) => !inTable(l) && !/^(?:\d{1,4}|[ivxlc]+|[_—–\-\s]+)$/i.test(l.text) && l.y > 0.2);
+      let open: { num: string; parts: string[] } | null = null;
+      const close = () => {
+        if (open) pushNote(index, open.num, page, open.parts.join(" "), false);
+        open = null;
+      };
+      for (let i = 0; i < zone.length; i++) {
+        const m = zone[i].text.match(NOTE_START);
+        const n = m ? Number(m[1]) : 0;
+        // Notes count up from the last one. The first, or a count that starts
+        // again, needs its mark in the text above: a table's rows have none.
+        const marked = () => marks.has(`${page}:${n}`) || mine.slice(0, top).some((x) => new RegExp(`[A-Za-z)][.,;:)”"’']?${n}(?!\\d)`).test(x.text));
+        if (m && n > 0 && ((last > 0 && n > last && n <= last + 4) || ((n === 1 || last === 0) && marked()))) {
+          close();
+          open = { num: m[1], parts: [m[2]] };
+          last = n;
+        } else if (open) (open as { parts: string[] }).parts.push(zone[i].text);
+      }
+      close();
+    }
+  }
+
+  // A Notes section at the back of the text.
+  let start = -1;
+  for (let i = 0; i < all.length; i++) if (all[i].page >= Math.max(2, index.pageCount * 0.4) && NOTES_HEADING.test(all[i].text)) start = i + 1;
+  if (start < 0) return;
+  let num = 0;
+  let page = 0;
+  let parts: string[] = [];
+  const flush = () => {
+    if (num && parts.length) pushNote(index, String(num), page, parts.join(" "), true);
+  };
+  for (const l of all.slice(start)) {
+    if (REF_HEADING.test(l.text) || APPENDIX_HEADING.test(l.text)) break;
+    if (/^\d{1,4}$/.test(l.text)) continue; // a page number
+    const m = l.text.match(NOTE_START);
+    if (m && Number(m[1]) > num && Number(m[1]) <= num + 2) {
+      flush();
+      num = Number(m[1]);
+      page = l.page;
+      parts = [m[2]];
+    } else if (num) parts.push(l.text);
+  }
+  flush();
+}
+
+// The note a number on this page means: its own page's, one that ran onto the
+// next page, or the endnote.
+function findNote(index: PaperIndex, num: string, page: number): PaperFootnote | null {
+  const list = index.footnotes.get(num);
+  if (!list) return null;
+  return list.find((n) => !n.end && n.page === page) ?? list.find((n) => n.end && n.page > page) ?? list.find((n) => !n.end && n.page === page + 1) ?? null;
+}
+
+// Cases by their full citation, so a later "Brown v. Board" shows where it's reported.
+function indexCases(all: Line[], index: PaperIndex) {
+  const pages = new Map<number, Line[]>();
+  for (const l of all) pages.set(l.page, [...(pages.get(l.page) ?? []), l]);
+  for (const [page, lines] of pages) {
+    const text = lines.map((l) => l.text).join(" ");
+    if (!/\sv\.?\s/.test(text)) continue;
+    for (const m of text.matchAll(CASE_RE)) {
+      // A sentence can run into the name ("In Roe v. Wade"): drop its opening words.
+      const a = m[1].replace(/^.*[a-z]{4,}\.\s+(?=[A-Z])/, "").replace(/^(?:(?:In|See|Cf|But|And|The|Under|As|Compare|Citing|Accord|Also|Since|Before|After|E\.g|Id)\.?,?\s+(?:also\s+)?)+(?=[A-Z])/, "");
+      const key = `case:${caseKey(a, m[2])}`;
+      if (key.startsWith("case::") || key.endsWith(":") || index.callouts.has(key) || index.callouts.size > 400) continue;
+      const from = m.index ?? 0;
+      const line = lines.find((l) => l.text.includes(`${m[1].split(" ").pop()} v`)) ?? lines[0];
+      const { x, w } = colBounds(line.col, line);
+      index.callouts.set(key, {
+        id: `callout:${key}`,
+        subtype: "Case",
+        num: "",
+        label: `${a} v. ${m[2]}`.slice(0, 80),
+        page,
+        snippet: `${a} v. ${m[2]}, ${m[3]}. ${text.slice(from + m[0].length, from + m[0].length + 260).replace(/^[\s.,;]+/, "")}`.slice(0, 480),
+        rect: clampRect({ x, y: line.y - 0.03, w, h: 0.11 }),
+      });
+    }
+  }
 }
 
 /* ----------------------------------------------------- on-demand cropper */
@@ -791,7 +1105,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 // Combined matcher for inline paper references inside a single PDF text span.
 // Only wraps tokens that actually exist in `index`, so there are zero false underlines.
 const INLINE_REF_RE =
-  /\b(?:Figures?|Figs?\.?)\s*(\d+[a-z]?)\b|\b(?:Tables?|Tabs?\.?)\s*(\d+[a-z]?|[IVX]+)\b|\b(?:Equations?|Eqs?\.?)\s*(?:\((\d{1,3}(?:\.\d{1,2})?|[A-Z]\.\d{1,2})\)|(\d{1,3}(?:\.\d{1,2})?|[A-Z]\.\d{1,2})\b)|\b(Theorem|Lemma|Proposition|Corollary|Definition|Algorithm)\s+(\d+(?:\.\d+)?)\b|\[(\d{1,3}(?:\s*[,–\-]\s*\d{1,3})*)\]|\b([A-Z][a-zA-Z\-']+)\s+(?:(?:et\s+al\.?|and\s+[A-Z][a-zA-Z\-']+|&\s+[A-Z][a-zA-Z\-']+),?\s*)?(?:\(((?:19|20)\d{2})[a-z]?\)|((?:19|20)\d{2})[a-z]?\b)/g;
+  /\b(?:Figures?|Figs?\.?)\s*(\d+[a-z]?)\b|\b(?:Tables?|Tabs?\.?)\s*(\d+[a-z]?|[IVX]+)\b|\b(?:Equations?|Eqs?\.?)\s*(?:\((\d{1,3}(?:\.\d{1,2})?|[A-Z]\.\d{1,2})\)|(\d{1,3}(?:\.\d{1,2})?|[A-Z]\.\d{1,2})\b)|\b(Theorem|Lemma|Proposition|Corollary|Definition|Algorithm|Scheme|Plate|Map|Exhibit|Chart|Box|Panel)s?\s+(\d+(?:[.\-]\d+)?[a-z]?|[IVX]+|[A-Z])\b|\[(\d{1,3}(?:\s*[,–\-]\s*\d{1,3})*)\]|\b([A-Z][a-zA-Z\-']+)\s+(?:(?:et\s+al\.?|and\s+[A-Z][a-zA-Z\-']+|&\s+[A-Z][a-zA-Z\-']+),?\s*)?(?:\(((?:19|20)\d{2})[a-z]?\)|((?:19|20)\d{2})[a-z]?\b)|(§{1,2}|\b(?:Sections?|Secs?\.|Articles?|Arts?\.))\s*(\d+[a-z]?(?:[.\-]\d+)*(?:\([a-z0-9]{1,3}\))*|[IVX]+\b)|\b([A-Z][\w.'’&-]*(?:\s+(?:[A-Z][\w.'’&-]*|of|the|&))*(?:,\s+(?:Publishers|Inc|LLC|Ltd|Corp|Co)\b\.?)*)\s+v\.?\s+([A-Z][\w.'’&-]*)|\b(?:[Nn]otes?|[Ff]ootnotes?|n\.)\s*(\d{1,3})\b/g;
 
 export function parseRefNumbers(spec: string): string[] {
   const out: string[] = [];
@@ -810,7 +1124,10 @@ export function parseRefNumbers(spec: string): string[] {
   return out;
 }
 
-export function tagPaperRefsHtml(str: string, index: PaperIndex): string {
+// `at` is where the span sits, so a raised number can be matched to its note.
+export function tagPaperRefsHtml(str: string, index: PaperIndex, at?: { page: number; item: number }): string {
+  const marked = at ? index.markers.get(`${at.page}:${at.item}`) : undefined;
+  if (marked) return `<span class="paper-ref" data-xray="${escapeHtml(marked)}">${escapeHtml(str)}</span>`;
   let out = "";
   let last = 0;
   INLINE_REF_RE.lastIndex = 0;
@@ -838,6 +1155,17 @@ export function tagPaperRefsHtml(str: string, index: PaperIndex): string {
     } else if (m[8] && (m[9] || m[10])) {
       const k = `${m[8].toLowerCase()}:${m[9] ?? m[10]}`;
       if (index.authorRefs.has(k)) target = `author:${k}`;
+    } else if (m[11] && m[12]) {
+      // "§ 4(a)(2)" opens § 4 when only that is set out here.
+      const full = namedKey(m[11], m[12]);
+      const k = index.callouts.has(full) ? full : full.replace(/\(.*$/, "");
+      if (index.callouts.has(k)) target = `callout:${k}`;
+    } else if (m[13] && m[14]) {
+      const k = `case:${caseKey(m[13], m[14])}`;
+      if (index.callouts.has(k)) target = `callout:${k}`;
+    } else if (m[15] && at) {
+      const note = findNote(index, m[15], at.page) ?? index.footnotes.get(m[15])?.[0];
+      if (note) target = note.id;
     }
 
     if (!target) continue;

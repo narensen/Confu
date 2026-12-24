@@ -134,7 +134,7 @@ export function AddMaterialDialog({
                 >
                   <span className="text-sm">
                     <span className="font-medium">Adding a research paper?</span>{" "}
-                    <span className="text-muted">Find it by arXiv ID, DOI or title — with live citation peek, notation decoding, and Paper X-Ray.</span>
+                    <span className="text-muted">Find it by DOI, PMID, arXiv ID or title, with live citation peeks and Paper X-Ray.</span>
                   </span>
                   <span aria-hidden>→</span>
                 </button>

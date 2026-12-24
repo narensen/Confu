@@ -1,6 +1,7 @@
 "use client";
 
 import katex from "katex";
+import { LENS } from "@/lib/discipline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExamSheet } from "@/lib/exam";
 import type { PaperXRay } from "@/lib/paper";
@@ -10,7 +11,7 @@ import type { StickyPin } from "./StickyPins";
 
 type JumpItem = {
   id: string;
-  kind: "section" | "figure" | "table" | "equation" | "callout" | "notation" | "exam" | "ref" | "highlight";
+  kind: "section" | "figure" | "table" | "equation" | "callout" | "notation" | "exam" | "footnote" | "ref" | "highlight";
   badge: string;
   title: string;
   sub?: string;
@@ -29,7 +30,8 @@ const KIND_ORDER: Record<JumpItem["kind"], number> = {
   callout: 5,
   notation: 6,
   highlight: 7,
-  ref: 8,
+  footnote: 8,
+  ref: 9,
 };
 
 function renderLatex(sym: string): string {
@@ -160,6 +162,7 @@ export function PaperJumpPalette({
         });
       }
       for (const c of paperIndex.callouts.values()) {
+        if (c.heading) continue; // already there as a section
         out.push({
           id: c.id,
           kind: "callout",
@@ -168,6 +171,16 @@ export function PaperJumpPalette({
           page: c.page,
           pinData: { id: c.id, label: c.label, page: c.page, rect: c.rect, caption: c.snippet },
           search: `${c.label} ${c.subtype} ${c.snippet} p.${c.page}`.toLowerCase(),
+        });
+      }
+      for (const n of [...paperIndex.footnotes.values()].flat()) {
+        out.push({
+          id: n.id,
+          kind: "footnote",
+          badge: `n. ${n.num}`,
+          title: n.text.slice(0, 220),
+          page: n.page,
+          search: `footnote endnote note ${n.num} ${n.text} p.${n.page}`.toLowerCase(),
         });
       }
       for (const r of paperIndex.allRefs) {
@@ -183,14 +196,16 @@ export function PaperJumpPalette({
       }
     }
 
+    // Terms and authorities are plain words; only symbols are typeset.
+    const math = LENS[xray?.lens ?? "stem"].glossary.math;
     for (const sym of xray?.notation ?? []) {
       if (!sym.page) continue;
       out.push({
         id: `sym:${sym.symbol}:${sym.page}`,
         kind: "notation",
-        badge: "Sym",
-        title: sym.meaning,
-        latex: sym.symbol,
+        badge: math ? "Sym" : "Term",
+        title: math ? sym.meaning : `${sym.symbol}: ${sym.meaning}`,
+        latex: math ? sym.symbol : undefined,
         page: sym.page,
         search: `symbol notation ${sym.symbol} ${sym.meaning} p.${sym.page}`.toLowerCase(),
       });

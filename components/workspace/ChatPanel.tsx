@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/dialogs";
+import { docLens, LENS, type Lens, type PaperActionId } from "@/lib/discipline";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { unloadLocalModel, useLocalLlm } from "@/lib/local-llm/client";
 import { findLocalModel, formatBytes } from "@/lib/local-llm/models";
@@ -36,7 +37,7 @@ type Props = {
   citeFiles: CiteFiles | null;
   activeDocId: string | null;
   reading: string | null; // "D1 · p. 2": the page the tutor reads along with
-  paperFocus: { label: string; title: string; status: PaperStatus; hasXray: boolean } | null;
+  paperFocus: { label: string; title: string; status: PaperStatus; hasXray: boolean; lens: Lens } | null;
   onOpenPaper?: () => void;
   // Answers kept under Highlights (and in the tutor's context all session).
   saved: SavedAnswer[];
@@ -175,6 +176,8 @@ export function ChatPanel({
   const studyTopic = kind === "study" && plan && activeTopic && activeTopic.status !== "completed" ? activeTopic : null;
 
   // What can be asked for in one tap, for this kind of session.
+  const examDoc = kind === "exam" ? (docs.find((d) => d.id === activeDocId) ?? docs[0]) : undefined;
+  const examLens: Lens = examDoc ? docLens(examDoc) : "stem";
   const quicks: Quick[] = [];
   if (kind === "study") {
     if (studyTopic) {
@@ -189,13 +192,11 @@ export function ChatPanel({
     quicks.push({ id: "exam_quiz", label: "Oral check", hint: "One sharp open-ended question from this page", run: () => onSend({ action: "exam_quiz" }) });
     quicks.push({ id: "exam_traps", label: "Pitfalls", hint: "Edge cases, conditions & easy mix-ups here", run: () => onSend({ action: "exam_traps" }) });
     quicks.push({ id: "exam_mnemonic", label: "Memory hook", hint: "Fast mnemonic or contrast to make it stick", run: () => onSend({ action: "exam_mnemonic" }) });
-    quicks.push({ id: "practice", label: "Cram Sheet →", hint: "Topics, KaTeX formulas & recall blur", run: onOpenPlan });
+    quicks.push({ id: "practice", label: "Cram Sheet →", hint: `Topics, ${LENS[examLens].cram.cardsHint} & recall blur`, run: onOpenPlan });
   } else if (kind === "paper" && paperFocus) {
-    quicks.push({ id: "paper_intuition", label: "Intuition", hint: "Plain-English mental model + toy example", run: () => onSend({ action: "paper_intuition" }) });
-    quicks.push({ id: "paper_math", label: "Decode math", hint: "Symbols, shapes & step-by-step derivation", run: () => onSend({ action: "paper_math" }) });
-    quicks.push({ id: "paper_critique", label: "Reviewer #2", hint: "Probe assumptions, baselines & gaps", run: () => onSend({ action: "paper_critique" }) });
-    quicks.push({ id: "paper_feynman", label: "Test me", hint: "One sharp mechanism question to check understanding", run: () => onSend({ action: "paper_feynman" }) });
-    quicks.push({ id: "paper_followups", label: "Follow-ups", hint: "Find newer papers building on or challenging this", run: () => onSend({ action: "paper_followups" }) });
+    for (const [id, ask] of Object.entries(LENS[paperFocus.lens].asks) as [PaperActionId, { label: string; hint: string }][]) {
+      quicks.push({ id, label: ask.label, hint: ask.hint, run: () => onSend({ action: id }) });
+    }
   }
   if (reading && kind !== "paper" && kind !== "exam") {
     quicks.push({ id: "explain_page", label: "Explain this page", hint: `What ${reading} says, in plain words`, run: () => onSend({ action: "chat", message: EXPLAIN_PAGE }) });
@@ -215,7 +216,7 @@ export function ChatPanel({
             type="button"
             onClick={onOpenPaper ?? onOpenPlan}
             className="shrink-0 whitespace-nowrap rounded-md border border-ink/25 bg-panel px-2 py-0.5 font-mono text-[11px] text-ink transition hover:border-ink"
-            title="Open Paper X-Ray: brief, figures, equations, notation & notes"
+            title="Open Paper X-Ray: brief, figures, footnotes, glossary & notes"
           >
             {paperFocus.hasXray ? "X-Ray" : STATUS_LABEL[paperFocus.status]} →
           </button>
@@ -292,7 +293,7 @@ export function ChatPanel({
           <div className="mx-auto w-full max-w-3xl space-y-6 @5xl:max-w-[96rem]">
             {messages.length === 0 &&
               (kind === "paper" ? (
-                <PaperEmptyState hasPaper={Boolean(paperFocus)} busy={Boolean(busy)} onOpenXRay={onOpenPaper ?? onOpenPlan} onPick={quick} onSend={onSend} />
+                <PaperEmptyState lens={paperFocus?.lens ?? null} busy={Boolean(busy)} onOpenXRay={onOpenPaper ?? onOpenPlan} onPick={quick} onSend={onSend} />
               ) : kind === "exam" ? (
                 <ExamEmptyState hasMaterial={docs.length > 0} busy={Boolean(busy)} onOpenPractice={onOpenPlan} onPick={quick} onSend={onSend} />
               ) : (
@@ -929,53 +930,36 @@ function Thinking({ label }: { label: string }) {
 
 
 function PaperEmptyState({
-  hasPaper,
+  lens,
   busy,
   onOpenXRay,
   onPick,
   onSend,
 }: {
-  hasPaper: boolean;
+  lens: Lens | null; // null while no paper is open
   busy: boolean;
   onOpenXRay: () => void;
   onPick: (id: string, run: () => void) => void;
   onSend: (req: SendRequest) => void;
 }) {
-  if (!hasPaper) {
+  if (!lens) {
     return (
       <div className="animate-enter py-4">
         <Eyebrow>Research co-reader</Eyebrow>
         <h3 className="mt-1 font-serif text-2xl">Think deeply with your papers</h3>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Drop a PDF or paste an arXiv ID on the right to begin. Once a paper is open, hover any citation, figure, or equation to peek &amp; pin it, or select any dense paragraph to decode the intuition and math.
+          Drop a PDF or paste a DOI, PubMed link or title on the right to begin. Once a paper is open, hover any citation, footnote or figure to peek &amp; pin it, or select any dense paragraph to take it apart.
         </p>
       </div>
     );
   }
 
   const starters: { id: string; title: string; sub: string; run: () => void }[] = [
-    {
-      id: "paper_intuition",
-      title: "Give me the deep intuition",
-      sub: "The core trick in plain English, a concrete toy example, and what breaks without it",
-      run: () => onSend({ action: "paper_intuition" }),
-    },
-    {
-      id: "paper_math",
-      title: "Decode the math on this page",
-      sub: "Translate every symbol, track shapes, and walk through the equations step by step",
-      run: () => onSend({ action: "paper_math" }),
-    },
-    {
-      id: "paper_critique",
-      title: "Play Reviewer #2",
-      sub: "Surface hidden assumptions, questionable baselines, and missing ablations",
-      run: () => onSend({ action: "paper_critique" }),
-    },
+    ...(["paper_intuition", "paper_math", "paper_critique"] as const).map((id) => ({ id, ...LENS[lens].starters[id], run: () => onSend({ action: id }) })),
     {
       id: "paper_followups",
-      title: "What came after this paper?",
-      sub: "Search live citations to see newer work that improved on or challenged it",
+      title: "What came after this?",
+      sub: LENS[lens].asks.paper_followups.hint,
       run: () => onSend({ action: "paper_followups" }),
     },
   ];
@@ -1006,7 +990,7 @@ function PaperEmptyState({
       </ul>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span>
-          Hover <span className="font-mono text-ink">[14]</span>, <span className="font-mono text-ink">Fig. 2</span> or <span className="font-mono text-ink">Eq. (3)</span> in the PDF to peek &amp; pin.
+          Hover <span className="font-mono text-ink">[14]</span>, <span className="font-mono text-ink">Fig. 2</span> or a <span className="font-mono text-ink">footnote</span> in the PDF to peek &amp; pin.
         </span>
         <button type="button" onClick={onOpenXRay} className="whitespace-nowrap font-medium text-ink underline underline-offset-4 hover:opacity-70">
           Open X-Ray →
@@ -1035,7 +1019,7 @@ function ExamEmptyState({
         <Eyebrow>Exam study partner</Eyebrow>
         <h3 className="mt-1 font-serif text-2xl">Master your own syllabus, fast</h3>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Drop your lecture slides, notes, or past exam papers on the right. Build active-recall cram sheets, mask your own highlights directly on the PDF, and work through tough concepts with a TA who follows your exact notation.
+          Drop your lecture slides, notes, or past exam papers on the right. Build active-recall cram sheets, mask your own highlights directly on the PDF, and work through tough concepts with a TA who follows your course&apos;s exact terms.
         </p>
       </div>
     );
@@ -1045,13 +1029,13 @@ function ExamEmptyState({
     {
       id: "exam_hint",
       title: "Give me a hint (no spoilers)",
-      sub: "Stuck on a past-paper problem or proof? Get only the first step or formula that unlocks it",
+      sub: "Stuck on a past-paper question? Get only the first step or idea that unlocks it",
       run: () => onSend({ action: "exam_hint" }),
     },
     {
       id: "exam_model",
       title: "Break down an exam-ready answer",
-      sub: "Key definitions, conditions, and step-by-step reasoning using your course notation",
+      sub: "Key definitions, conditions and reasoning, in your course's own terms",
       run: () => onSend({ action: "exam_model" }),
     },
     {

@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 const Body = z.object({ query: z.string().trim().min(2).max(4000) });
 
-// Turn arXiv IDs, DOIs, URLs or a title into paper metadata. Several
+// Turn DOIs, PubMed/PMC and arXiv IDs, preprint links, URLs or a title into paper metadata. Several
 // identifiers (one per line) are resolved together; a title returns candidates.
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   if (!auth?.claims?.sub) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: "Enter an arXiv ID, DOI, link or title." }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: "Enter a DOI, PMID, PMC ID, arXiv ID, link or title." }, { status: 400 });
 
   const lines = parsed.data.query
     .split(/[\n,]+/)

@@ -1,3 +1,5 @@
+import type { Lens } from "@/lib/discipline";
+
 // Exam sessions: High-yield Cram Sheet types, confidence tracking, and exam
 // countdown. Zero extra DB tables required (cram sheets cache on
 // documents.meta.exam_sheet).
@@ -28,6 +30,7 @@ export type ExamSheet = {
   topics: ExamSheetTopic[];
   formulas: ExamSheetFormula[];
   traps: ExamSheetTrap[];
+  lens?: Lens; // absent on sheets made before lenses (stem)
   generated_at: string;
 };
 

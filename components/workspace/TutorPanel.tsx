@@ -3,6 +3,7 @@
 import { PaperPanel, type PaperTool } from "@/components/paper/PaperPanel";
 import type { StickyPin } from "@/components/pdf/StickyPins";
 import { ExamPanel } from "@/components/exam/ExamPanel";
+import { docLens, type Lens } from "@/lib/discipline";
 import type { ExamSheet } from "@/lib/exam";
 import { paperStatus, type PaperReview, type PaperXRay } from "@/lib/paper";
 import type { PaperMeta } from "@/lib/pdf/add-paper";
@@ -43,6 +44,7 @@ export type PaperProps = {
   onSelectDoc: (docId: string) => void;
   onUpdate: (docId: string, patch: Partial<PaperReview>, persist?: boolean) => void;
   onXRaySaved: (docId: string, xray: PaperXRay) => void;
+  onLens: (docId: string, lens: Lens) => void;
   onResearchGoal: (goal: string) => void;
   fetching: string | null; // papers still being fetched and added ("Adding … 2/4")
   // Study sessions: which materials are research papers.
@@ -135,7 +137,7 @@ export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "top
       {
         id: "practice",
         label: "Cram",
-        hint: "High-yield cram sheet, KaTeX formulas, recall blur & checklist",
+        hint: "Cram sheet, recall cards, blur and checklist",
         badge: sheetsReady ? `${sheetsReady}/${p.docs.length}` : undefined,
         shortcut: "P",
       },
@@ -146,11 +148,11 @@ export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "top
 
   return [
     p.kind === "paper"
-      ? { id: "papers", label: "X-Ray", hint: "Paper brief, figures, equations, notation & notes", badge: papersBadge, shortcut: "P" }
+      ? { id: "papers", label: "X-Ray", hint: "Paper brief, figures, footnotes, glossary & notes", badge: papersBadge, shortcut: "P" }
       : p.plan
         ? { id: "plan", label: "Plan", hint: "Your goal, broken into topics", badge: `${done}/${p.topics.length}`, shortcut: "P" }
         : { id: "plan", label: "Plan", hint: "Set your goal to get a plan", dot: true, shortcut: "P" },
-    ...(studyPapers.length ? [{ id: "papers" as const, label: "Papers", hint: "Paper X-Ray, notation & notes", badge: papersBadge }] : []),
+    ...(studyPapers.length ? [{ id: "papers" as const, label: "Papers", hint: "Paper X-Ray, glossary & notes", badge: papersBadge }] : []),
     highlightsSection,
     { id: "memory", label: "Progress", hint: "What the tutor knows about you" },
     files,
@@ -202,6 +204,7 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
                     title: activePaper.title,
                     status: paperStatus(props.paper.reviews[activePaper.id]),
                     hasXray: Boolean(activePaper.meta.xray?.tldr),
+                    lens: docLens(activePaper),
                   }
                 : null
             }
@@ -218,6 +221,7 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             examDate={props.exam.examDate}
             onExamDate={props.exam.onExamDate}
             onExamSheetSaved={props.exam.onExamSheetSaved}
+            onLens={props.paper.onLens}
             onSelectDoc={props.exam.onSelectDoc}
             onJump={props.onJump}
             onSend={props.onSend}
@@ -243,6 +247,7 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             onJump={props.onJump}
             onUpdate={props.paper.onUpdate}
             onXRaySaved={props.paper.onXRaySaved}
+            onLens={props.paper.onLens}
             onResearchGoal={props.paper.onResearchGoal}
             fetching={props.paper.fetching}
             onSend={props.onSend}

@@ -1,7 +1,47 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useSyncExternalStore, type ReactNode } from "react";
+import { FIELDS, type Field, type FieldId } from "./fields";
 
 // Static miniatures of the real product for the landing page, drawn with the
-// app's own styles. Purely decorative: hidden from assistive tech.
+// app's own styles. Purely decorative: hidden from assistive tech. One pill
+// row switches them all to the visitor's field.
+
+let picked: FieldId = "medicine";
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+};
+function useField(): Field {
+  const id = useSyncExternalStore(subscribe, () => picked, () => "medicine" as FieldId);
+  return FIELDS.find((f) => f.id === id) ?? FIELDS[0];
+}
+
+export function FieldPicker({ className = "" }: { className?: string }) {
+  const field = useField();
+  return (
+    <div role="group" aria-label="See it in your field" className={`flex flex-wrap items-center gap-1.5 ${className}`}>
+      <span className="mr-1 font-mono text-xs text-muted">See it in your field</span>
+      {FIELDS.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          aria-pressed={f.id === field.id}
+          onClick={() => {
+            picked = f.id;
+            listeners.forEach((fn) => fn());
+          }}
+          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition ${
+            f.id === field.id ? "border-ink bg-ink text-on-ink" : "border-ink/25 bg-panel text-muted hover:border-ink hover:text-ink"
+          }`}
+        >
+          {f.name}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function Line({ w = "100%", tone = "bg-line" }: { w?: string; tone?: string }) {
   return <div className={`h-1.5 rounded-full ${tone}`} style={{ width: w }} />;
@@ -24,6 +64,7 @@ function Chip({ children, dark, dashed }: { children: ReactNode; dark?: boolean;
 // The session as it is now: tutor on the left, the PDF in the middle, the
 // small tool bar on the right edge, and the selection toolbar over the page.
 export function WorkspaceMock() {
+  const f = useField();
   return (
     <div aria-hidden className="relative select-none">
       <div className="overflow-hidden rounded-2xl border border-ink bg-panel shadow-[8px_8px_0_0_var(--ink)]">
@@ -33,29 +74,29 @@ export function WorkspaceMock() {
           <span className="font-serif text-sm font-semibold">
             Confu<span className="text-brand">.</span>
           </span>
-          <span className="border-l border-line pl-2 font-medium">Linear algebra for ML</span>
-          <span className="ml-auto flex size-6 items-center justify-center rounded-full bg-brand font-serif text-xs">A</span>
+          <span className="truncate border-l border-line pl-2 font-medium">{f.session}</span>
+          <span className="ml-auto flex size-6 shrink-0 items-center justify-center rounded-full bg-brand font-serif text-xs">A</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_1.15fr]">
+        {/* Tall enough for the longest field, so switching never moves the page. */}
+        <div className="grid grid-cols-1 md:min-h-[24.5rem] md:grid-cols-[1fr_1.15fr]">
           {/* tutor */}
-          <div className="flex flex-col gap-3 border-b border-ink p-4 md:border-r md:border-b-0">
+          <div className="flex min-h-72 flex-col gap-3 border-b border-ink p-4 md:border-r md:border-b-0">
             <div className="flex items-center gap-2 border-b border-line pb-2 text-xs">
               <span className="font-medium">Tutor</span>
-              <span className="rounded-md bg-paper px-1.5 py-0.5 text-muted">Claude ▾</span>
-              <span className="ml-auto text-muted">Eigenvectors · 40%</span>
+              <span className="rounded-md bg-paper px-1.5 py-0.5 whitespace-nowrap text-muted">Free local AI ▾</span>
+              <span className="ml-auto truncate text-muted">{f.topic}</span>
             </div>
-            <div data-mock="bubble" className="ml-6 rounded-xl rounded-br-sm border border-ink p-2.5 text-xs">
-              <p className="border-l-2 border-ink pl-2 text-muted">“…its eigenvalue equals the variance captured”</p>
-              <p className="mt-1.5">Why is the eigenvalue the variance?</p>
+            <div key={`q-${f.id}`} data-mock="bubble" className="animate-fade ml-6 rounded-xl rounded-br-sm border border-ink p-2.5 text-xs">
+              <p className="border-l-2 border-ink pl-2 text-muted">{f.quote}</p>
+              <p className="mt-1.5">{f.question}</p>
             </div>
-            <div data-mock="answer" className="space-y-1.5 text-xs leading-relaxed">
+            <div key={`a-${f.id}`} data-mock="answer" className="animate-fade space-y-1.5 text-xs leading-relaxed">
               <p>
-                Project every point onto the eigenvector <i>u</i>. The spread of those projections is <i>uᵀΣu</i>, and since <i>Σu = λu</i>,
-                that&apos;s exactly <b>λ</b> <span className="rounded bg-paper px-1 font-mono underline">p. 12</span>.
+                {f.answer} <span className="rounded bg-paper px-1 font-mono underline">{f.page}</span>.
               </p>
               <p className="font-medium">
-                Quick check: what variance do you get along the second eigenvector?
+                {f.check}
                 <span className="ml-0.5 inline-block h-3 w-1.5 translate-y-0.5 animate-pulse bg-ink" />
               </p>
             </div>
@@ -65,49 +106,33 @@ export function WorkspaceMock() {
           {/* pdf */}
           <div className="relative bg-viewer p-4 pr-10">
             <div className="flex gap-1 pb-2 text-xs">
-              <span className="rounded-t border border-b-0 border-ink/20 bg-panel px-2 py-1">MML book</span>
-              <span className="px-2 py-1 text-muted">Lecture 7</span>
+              <span className="truncate rounded-t border border-b-0 border-ink/20 bg-panel px-2 py-1">{f.tabs[0]}</span>
+              <span className="shrink-0 px-2 py-1 text-muted">{f.tabs[1]}</span>
             </div>
-            <div className="space-y-2 border border-ink/20 bg-[#ffffff] p-4 text-xs leading-relaxed text-neutral-900">
+            <div key={`p-${f.id}`} className="animate-fade min-h-64 space-y-2 border border-ink/20 bg-[#ffffff] p-4 text-xs leading-relaxed text-neutral-900">
               <Line w="45%" tone="bg-neutral-900/70" />
               <p className="text-neutral-900/80">
-                The first principal component is the direction of{" "}
+                {f.passage[0]}
                 <span data-mock="mark" className="bg-[linear-gradient(rgba(253,216,53,0.55),rgba(253,216,53,0.55))] bg-no-repeat">
-                  maximal variance; its eigenvalue equals the variance captured
-                </span>{" "}
-                along it.
+                  {f.passage[1]}
+                </span>
+                {f.passage[2]}
               </p>
               <Line />
               <Line w="88%" />
-              <div className="relative mt-2 h-20 border border-neutral-900/20">
+              <div className="relative mt-9 h-24 border border-neutral-900/20">
                 <svg viewBox="0 0 200 70" className="h-full w-full">
-                  <line x1="10" y1="62" x2="195" y2="62" stroke="#171717" strokeWidth="0.8" />
-                  <line x1="10" y1="62" x2="10" y2="4" stroke="#171717" strokeWidth="0.8" />
-                  {[
-                    [30, 50],
-                    [45, 44],
-                    [60, 47],
-                    [75, 36],
-                    [95, 33],
-                    [110, 26],
-                    [130, 22],
-                    [150, 18],
-                    [170, 12],
-                    [85, 42],
-                  ].map(([x, y], i) => (
-                    <circle key={i} cx={x} cy={y} r="2.4" fill={i % 3 ? "#171717" : "#eab308"} />
-                  ))}
-                  <line x1="20" y1="56" x2="185" y2="8" stroke="#171717" strokeDasharray="3 3" strokeWidth="0.8" />
+                  {f.figure}
                 </svg>
               </div>
               <Line w="76%" />
             </div>
 
             {/* selection toolbar */}
-            <div data-mock="popover" data-float className="absolute top-[44%] left-[6%] flex items-center gap-0.5 rounded-lg border border-ink bg-panel p-1 text-xs shadow-[3px_3px_0_0_var(--ink)]">
-              <span className="rounded bg-ink px-1.5 py-1 font-medium text-panel">Ask a doubt</span>
-              <span className="px-1.5 py-1">Summarize</span>
-              <span className="hidden px-1.5 py-1 lg:inline">Simplify</span>
+            <div data-mock="popover" data-float className="absolute top-[41%] left-[6%] flex items-center gap-0.5 rounded-lg border border-ink bg-panel p-1 text-xs shadow-[3px_3px_0_0_var(--ink)]">
+              <span className="rounded bg-ink px-1.5 py-1 font-medium text-panel">Ask</span>
+              <span className="px-1.5 py-1">{f.tools[0]}</span>
+              <span className="hidden px-1.5 py-1 lg:inline">{f.tools[1]}</span>
               <span className="mx-0.5 h-4 w-px bg-line" />
               <span className="size-3 rounded-full bg-brand" />
               <span className="size-3 rounded-full bg-sky-300" />
@@ -133,18 +158,19 @@ export function WorkspaceMock() {
 /* ------------------------------------------------------------ mode mocks */
 
 export function PlanMock() {
+  const f = useField();
   return (
     <div aria-hidden className="space-y-1.5">
       <p className="font-mono text-[9px] tracking-widest text-muted uppercase">Phase 01 · Foundations</p>
       {[
-        { n: "✓", t: "Vectors and covariance", tag: <Chip>D1 pp. 3–8</Chip>, done: true },
-        { n: "2", t: "Python with NumPy", tag: <Chip dashed>Beyond your files</Chip>, focus: true },
-        { n: "3", t: "Eigen-decomposition", tag: <Chip>D2 pp. 21–26</Chip> },
-      ].map((r) => (
-        <div key={r.t} data-mock-item className={`flex items-center gap-2 rounded-lg border bg-panel px-2.5 py-2 ${r.focus ? "border-ink shadow-[2px_2px_0_0_var(--ink)]" : "border-line"}`}>
+        { n: "✓", tag: <Chip>D1 pp. 3–8</Chip>, done: true },
+        { n: "2", tag: <Chip dashed>Beyond your files</Chip>, focus: true },
+        { n: "3", tag: <Chip>D2 pp. 21–26</Chip> },
+      ].map((r, i) => (
+        <div key={r.n} data-mock-item className={`flex items-center gap-2 rounded-lg border bg-panel px-2.5 py-2 ${r.focus ? "border-ink shadow-[2px_2px_0_0_var(--ink)]" : "border-line"}`}>
           <span className={`flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-[9px] ${r.done ? "border-ink bg-ink text-on-ink" : "border-ink"}`}>{r.n}</span>
           <div className="min-w-0 flex-1">
-            <p className={`truncate text-[11px] ${r.done ? "text-muted line-through" : "font-medium"}`}>{r.t}</p>
+            <p className={`truncate text-[11px] ${r.done ? "text-muted line-through" : "font-medium"}`}>{f.plan[i]}</p>
             <div className="mt-1 flex items-center gap-1.5 text-[9px] text-muted">{r.tag} Due Nov 12</div>
           </div>
         </div>
@@ -154,26 +180,23 @@ export function PlanMock() {
 }
 
 export function ExamMock() {
+  const { exam } = useField();
   return (
     <div aria-hidden className="space-y-1.5">
       <div data-mock-item className="flex items-center justify-between rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
         <span>5 days to exam</span>
-        <Chip dark>Recall blur on</Chip>
+        <Chip dark>Mask on</Chip>
       </div>
       <div data-mock-item className="rounded-md border border-ink bg-brand-faint px-2.5 py-2 text-[10px] leading-snug">
         <div className="flex items-center justify-between font-mono text-[9px] text-muted uppercase">
-          <span>Formula · p. 14</span>
+          <span>{exam.card}</span>
           <span>Tap to reveal</span>
         </div>
-        <p className="mt-1 font-medium">Banker&apos;s Algorithm safety condition</p>
+        <p className="mt-1 font-medium">{exam.term}</p>
         <div className="mt-1.5 h-3 w-4/5 rounded bg-ink/85" />
       </div>
-      {[
-        ["Core", "Deadlock 4 necessary conditions", "Got it"],
-        ["Core", "Virtual memory page replacement", "Shaky"],
-        ["Trap", "Starvation vs deadlock mix-up", "p. 22"],
-      ].map(([tag, title, status]) => (
-        <div key={title} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
+      {exam.rows.map(([tag, title, status], i) => (
+        <div key={i} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
           <Chip dark={tag === "Core"}>{tag}</Chip>
           <p className="min-w-0 flex-1 truncate text-[10px] font-medium">{title}</p>
           <span className="shrink-0 font-mono text-[9px] text-muted">{status}</span>
@@ -184,24 +207,21 @@ export function ExamMock() {
 }
 
 export function PaperMock() {
+  const { paper } = useField();
   return (
     <div aria-hidden className="space-y-1.5">
-      <div data-mock-item className="flex items-center justify-between rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
-        <span>arXiv:2402.03300</span>
+      <div data-mock-item className="flex items-center justify-between gap-2 rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
+        <span className="truncate">{paper.id}</span>
         <Chip dark>X-Ray ready</Chip>
       </div>
       <div data-mock-item className="rounded-md border border-ink bg-brand-faint px-2.5 py-2 text-[10px] leading-snug">
-        <span className="font-mono text-[9px] uppercase tracking-wider text-muted">Peek · Eq. (3) · p. 4</span>
-        <p className="mt-1 font-medium">Group-relative advantage removes the critic network and normalizes rewards per prompt group.</p>
+        <span className="font-mono text-[9px] tracking-wider text-muted uppercase">{paper.peek}</span>
+        <p className="mt-1 min-h-[2.75em] font-medium">{paper.text}</p>
       </div>
-      {[
-        ["D1", "DeepSeekMath: GRPO", "Reading"],
-        ["D2", "Proximal Policy Optimization", "Read"],
-        ["D3", "Let's Verify Step by Step", "To read"],
-      ].map(([l, t, st]) => (
-        <div key={l} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
-          <Chip dark={l === "D1"}>{l}</Chip>
-          <p className="min-w-0 flex-1 truncate text-[10px] font-medium">{t}</p>
+      {["Reading", "Read", "To read"].map((st, i) => (
+        <div key={st} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
+          <Chip dark={i === 0}>D{i + 1}</Chip>
+          <p className="min-w-0 flex-1 truncate text-[10px] font-medium">{paper.rows[i]}</p>
           <span className="font-mono text-[9px] text-muted">{st}</span>
         </div>
       ))}

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
+import { TemplateGrid } from "./TemplateGrid";
 import { Eyebrow } from "@/components/ui";
-import { TEMPLATES } from "@/lib/templates";
+import { CATEGORIES, TEMPLATES } from "@/lib/templates";
 
 export const metadata: Metadata = {
   title: "Goal templates — Confu",
-  description: "Ready-made learning goals with free lectures, papers and readings: neural networks, transformers, reinforcement learning, linear algebra, calculus, Python and more.",
+  description: "Ready-made learning goals for every major, with free lectures, papers and readings: physiology, clinical trials, landmark cases, microeconomics, organic chemistry, moral philosophy, machine learning and more.",
 };
 
 export default function TemplatesPage() {
@@ -26,30 +26,7 @@ export default function TemplatesPage() {
         </section>
         <section>
           <div className="mx-auto max-w-6xl px-6 py-12">
-            <ul className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-              {TEMPLATES.map((t) => (
-                <li key={t.slug}>
-                  <Link
-                    href={`/templates/${t.slug}`}
-                    className="group flex h-full flex-col rounded-2xl border border-ink bg-panel p-6 transition-[translate,box-shadow] duration-300 ease-fluid hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-hard"
-                  >
-                    <span className="flex flex-wrap gap-1.5">
-                      {t.tags.slice(0, 2).map((tag) => (
-                        <span key={tag} className="rounded border border-ink/25 px-1.5 py-px font-mono text-xs tracking-wider text-muted uppercase">
-                          {tag}
-                        </span>
-                      ))}
-                    </span>
-                    <span className="mt-3 font-serif text-2xl leading-snug">{t.title}</span>
-                    <span className="mt-2 text-sm leading-relaxed text-muted">{t.tagline}</span>
-                    <span className="mt-auto pt-5 font-mono text-xs text-muted">
-                      {t.sources.length} sources · {t.weeks} {t.weeks === 1 ? "week" : "weeks"} · {t.level}
-                      {t.kind === "exam" ? " · starts as an exam session" : ""}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <TemplateGrid categories={CATEGORIES} templates={TEMPLATES.map(({ slug, category, title, tagline, tags, sources, weeks, level, kind }) => ({ slug, category, title, tagline, tags, sources: sources.length, weeks, level, kind }))} />
           </div>
         </section>
       </main>

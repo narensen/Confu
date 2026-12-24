@@ -15,6 +15,12 @@ export const metaFor = (p: PaperMeta) => ({
   arxiv_id: p.arxiv_id,
   abstract: p.abstract,
   pdf_url: p.pdf_url,
+  // Only when the source knew them, so other papers' records stay as they were.
+  ...(p.pmid ? { pmid: p.pmid } : {}),
+  ...(p.pmcid ? { pmcid: p.pmcid } : {}),
+  ...(p.volume ? { volume: p.volume } : {}),
+  ...(p.issue ? { issue: p.issue } : {}),
+  ...(p.pages ? { pages: p.pages } : {}),
 });
 
 // Add a paper found by arXiv ID / DOI / title. Fetches and indexes the

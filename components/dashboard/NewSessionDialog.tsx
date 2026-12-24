@@ -25,26 +25,26 @@ export function openNewSession(kind?: SessionKind) {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { kind } }));
 }
 
-export const KINDS: { kind: SessionKind; name: string; body: string; example: string; icon: React.ReactNode }[] = [
+export const KINDS: { kind: SessionKind; name: string; body: string; examples: string[]; icon: React.ReactNode }[] = [
   {
     kind: "study",
     name: "Study",
     body: "Learn toward a goal with a phased plan, across your files and beyond.",
-    example: "e.g. Linear algebra for machine learning",
+    examples: ["Renal physiology", "Contract law, from offer to remedy", "Microeconomics", "Thermodynamics", "Linear algebra"],
     icon: <path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h12M9 7h6" />,
   },
   {
     kind: "exam",
     name: "Exam prep",
-    body: "Active-recall cram sheets, PDF highlight masking, pinned formula cards, and a TA tutor grounded in your exact notes.",
-    example: "e.g. Operating Systems midterm",
+    body: "Cram sheets, image occlusion on your own PDFs, pinned cards, and a tutor that sticks to your notes.",
+    examples: ["Anatomy practical", "Constitutional law final", "Macroeconomics midterm", "Fluid mechanics final", "Operating systems midterm"],
     icon: <path d="M9 11l2 2 4-4M7 3h10l3 3v15H4V3h3Zm0 0v3h10V3" />,
   },
   {
     kind: "paper",
     name: "Papers",
-    body: "Live citation & equation peek, instant X-Ray briefs, notation decoding, and an AI co-reader.",
-    example: "e.g. RL fine-tuning for LLM reasoning",
+    body: "Trials, cases, preprints and papers: live peeks at figures and notes, a brief shaped by your field, and an AI co-reader.",
+    examples: ["SGLT2 inhibitors in heart failure", "Judicial review after Marbury", "Minimum wages and employment", "Battery cathode materials", "Reasoning in language models"],
     icon: <path d="M6 2h9l5 5v15H6zM14 2v6h6M9 13h7M9 17h5" />,
   },
 ];
@@ -245,11 +245,30 @@ function NewSessionDialog({ initialKind, onClose }: { initialKind: SessionKind |
                   maxLength={200}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder={meta!.example}
+                  placeholder={`e.g. ${meta!.examples[0]}`}
                   disabled={busy}
                 />
                 <span className="mt-1 block text-xs text-muted">You can rename it any time.</span>
               </label>
+              {/* Ideas from a few fields, until there's a title. */}
+              {!title && (
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Title ideas">
+                  {meta!.examples.map((x) => (
+                    <button
+                      key={x}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setTitle(x);
+                        titleInput.current?.focus();
+                      }}
+                      className="rounded-full border border-ink/25 px-2.5 py-0.5 text-xs font-medium text-muted transition hover:border-ink hover:text-ink"
+                    >
+                      {x}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {kind === "exam" && (
                 <label className="block">
@@ -271,10 +290,10 @@ function NewSessionDialog({ initialKind, onClose }: { initialKind: SessionKind |
                       value={question}
                       onChange={(e) => setQuestion(e.target.value)}
                       disabled={busy}
-                      placeholder="e.g. Comparing GRPO vs PPO for reasoning models. You can skip this or change it later."
+                      placeholder="e.g. Do SGLT2 inhibitors help without diabetes? You can skip this or change it later."
                       className={`${inputClass} resize-y`}
                     />
-                    <span className="mt-1 block text-xs text-muted">Drop PDFs below, or paste an arXiv ID, DOI or title right inside the session.</span>
+                    <span className="mt-1 block text-xs text-muted">Drop PDFs below, or paste a DOI, PMID, arXiv ID or title inside the session.</span>
                   </label>
                   <div>
                     <input

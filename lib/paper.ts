@@ -1,3 +1,5 @@
+import type { Lens } from "@/lib/discipline";
+
 // Lightweight research-paper state shared by the UI, exports and tutor prompts.
 // Backed by the existing `paper_reviews` table (zero schema migration needed)
 // and `documents.meta.xray` for the cached Paper X-Ray brief.
@@ -33,6 +35,7 @@ export type PaperXRay = {
   sections: PaperXRaySection[];
   notation: PaperXRaySymbol[];
   questions: PaperXRayQuestion[];
+  lens?: Lens; // which lens wrote it; absent on briefs from before lenses (stem)
   generated_at: string;
 };
 
@@ -55,8 +58,8 @@ export function emptyReview(documentId: string): PaperReview {
 // to this many pages can be detected automatically.
 export const PAPER_MAX_PAGES = 80;
 
-export function isPaperDoc(doc: { id: string; meta?: { doi?: unknown; arxiv_id?: unknown; paper_check?: unknown } | null }, reviews: Record<string, unknown>) {
-  return doc.id in reviews || Boolean(doc.meta?.doi || doc.meta?.arxiv_id || doc.meta?.paper_check === "yes");
+export function isPaperDoc(doc: { id: string; meta?: { doi?: unknown; arxiv_id?: unknown; pmid?: unknown; paper_check?: unknown } | null }, reviews: Record<string, unknown>) {
+  return doc.id in reviews || Boolean(doc.meta?.doi || doc.meta?.arxiv_id || doc.meta?.pmid || doc.meta?.paper_check === "yes");
 }
 
 // Reading status mapped cleanly onto the existing `passes_done` column:

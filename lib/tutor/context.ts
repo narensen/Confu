@@ -1,8 +1,9 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { docLens, type Lens } from "@/lib/discipline";
 import { emptyReview, type PaperReview, type PaperXRay } from "@/lib/paper";
 import type { ExamSheet } from "@/lib/exam";
-import { docLabel, EMPTY_MEMORY, type LearnerMemory, type PlanTopic, type SessionKind, type StudyPlan, type TutorAction } from "@/lib/types";
+import { docLabel, EMPTY_MEMORY, type LearnerMemory, type PaperDocMeta, type PlanTopic, type SessionKind, type StudyPlan, type TutorAction } from "@/lib/types";
 import { answerRank, pageKind } from "@/lib/tutor/page-role";
 import type { Excerpt, FigureNote, Material } from "@/lib/tutor/prompts";
 
@@ -34,7 +35,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     topics = (data ?? []) as PlanTopic[];
   }
 
-  const docRows = (docs.data ?? []) as { id: string; title: string; page_count: number; meta?: { xray?: PaperXRay | null; exam_sheet?: ExamSheet | null } | null }[];
+  const docRows = (docs.data ?? []) as { id: string; title: string; page_count: number; meta?: PaperDocMeta | null }[];
   const materials: Material[] = docRows.map((d, i) => ({
     id: d.id,
     label: docLabel(i),
@@ -43,7 +44,9 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
   }));
   const xrays = new Map<string, PaperXRay>();
   const examSheets = new Map<string, ExamSheet>();
+  const lenses = new Map<string, Lens>();
   for (const d of docRows) {
+    lenses.set(d.id, docLens({ title: d.title, meta: d.meta ?? {} }));
     if (d.meta?.xray?.tldr) xrays.set(d.id, d.meta.xray);
     if (d.meta?.exam_sheet?.summary) examSheets.set(d.id, d.meta.exam_sheet);
   }
@@ -71,6 +74,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     reviews,
     xrays,
     examSheets,
+    lenses,
     materials,
     plan: plan.data as StudyPlan | null,
     topics,

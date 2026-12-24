@@ -54,7 +54,7 @@ export function QuickExamStart({
         </div>
 
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Built for your own syllabus, notation, and professor&apos;s past papers — no generic quiz fluff. Distil high-yield cram sheets with active-recall blur, mask your own PDF highlights to self-test right on the page, and pin formula sheets while solving problems.
+          Built for your own syllabus and your professor&apos;s past papers. Distil cram sheets, cover the labels on a diagram and recall them one by one, and keep a key table pinned while you work.
         </p>
 
         <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-ink/40 bg-paper p-4">
@@ -89,7 +89,7 @@ export function QuickExamStart({
               className="rounded-md border border-ink/30 bg-panel px-2 py-1 font-mono text-xs outline-none focus:border-ink"
             />
           </label>
-          <span className="font-mono text-[11px] text-muted">m recall mask · g jump · c pin formula</span>
+          <span className="font-mono text-[11px] text-muted">m mask · space next · g jump · c pin</span>
         </div>
       </div>
     </div>

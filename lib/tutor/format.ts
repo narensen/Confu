@@ -1,3 +1,4 @@
+import { LENS, type Lens, type PaperActionId } from "@/lib/discipline";
 import type { TutorAction } from "@/lib/types";
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -44,14 +45,15 @@ export function displayUserTurn(input: {
   docLabel?: string | null; // "D2" when the session has several PDFs
   topicTitle?: string | null;
   citeLabels?: string[] | null; // files this question was allowed to cite, when that isn't just the open one
+  lens?: Lens; // paper requests are named for the paper's field
 }): string {
-  const { action, message, selection, figurePage, docLabel, topicTitle, citeLabels } = input;
+  const { action, message, selection, figurePage, docLabel, topicTitle, citeLabels, lens } = input;
   const where = (page: number) => `${docLabel ? `${docLabel} ` : ""}p. ${page}`;
   const parts: string[] = [];
   if (selection?.text) parts.push(`${quote(selection.text)}\n> — ${where(selection.page)}`);
   if (action === "figure" && figurePage) parts.push(`📷 Captured region on ${where(figurePage)}`);
 
-  const label = ACTION_LABELS[action] ?? "Paper";
+  const label = (lens && LENS[lens].asks[action as PaperActionId]?.label) || (ACTION_LABELS[action] ?? "Paper");
   if (message?.trim()) {
     parts.push(action === "chat" || action === "ask" || action === "figure" ? message.trim() : `**${label}:** ${message.trim()}`);
   } else if (action.startsWith("paper_") || action.startsWith("exam_") || action === "quiz" || action === "teach" || action === "diagram") {

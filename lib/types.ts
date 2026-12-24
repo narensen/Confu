@@ -1,3 +1,4 @@
+import type { Lens } from "@/lib/discipline";
 export type OutlineItem = { title: string; page: number; level: number };
 
 export type StudySession = { id: string; title: string; created_at: string; updated_at: string };
@@ -44,6 +45,13 @@ export type PaperDocMeta = {
   doi?: string | null;
   arxiv_id?: string | null;
   abstract?: string | null;
+  pmid?: string | null;
+  pmcid?: string | null;
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
+  // The reading lens the student chose; without one it's detected (lib/discipline.ts).
+  lens?: Lens | null;
   // "yes" once found to be a paper, "no" if the databases didn't know it.
   paper_check?: string;
   // Cached Paper X-Ray brief (TL;DR, reading map, notation glossary, peer-review questions).

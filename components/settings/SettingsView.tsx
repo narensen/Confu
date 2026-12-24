@@ -2,6 +2,7 @@ import Link from "next/link";
 import { LocalTime } from "@/components/LocalTime";
 import { TourButton } from "@/components/onboarding/TourButton";
 import { KeyManager } from "@/components/keys/KeyManager";
+import type { Currency } from "@/lib/plans";
 import { ghostButtonClass } from "@/components/ui";
 import { UsageSection, type UsageKey } from "@/components/usage/UsageSection";
 import { MODELS } from "@/lib/groq";
@@ -9,6 +10,7 @@ import type { KeyInfo } from "@/lib/groq-keys";
 import { SITE } from "@/lib/site";
 import { DeleteAccount, EmailField, NameField, PasswordForm, ResetLinkButton, SignOutEverywhereButton } from "./AccountForms";
 import { AppearanceSection } from "./AppearanceSection";
+import { ManageBilling, UpgradeButtons } from "./PlanButtons";
 import { RemindersSection } from "./RemindersSection";
 import { Row, Section } from "./Section";
 import { SettingsNav, type NavItem } from "./SettingsNav";
@@ -18,6 +20,8 @@ export const SETTINGS_GRID = "lg:grid lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:ga
 export type SettingsData = {
   user: { email: string | null; name: string | null };
   owner: boolean;
+  // offer: the currency Pro is sold in here, or null where it isn't on sale.
+  plan: { pro: boolean; renews: boolean; until: string | null; canManage: boolean; offer: Currency | null };
   pendingEmail: string | null;
   createdAt: string | null;
   lastSignInAt: string | null;
@@ -30,10 +34,13 @@ export type SettingsData = {
 // The Settings page, laid out like a publication's account settings: a
 // section menu on the left, serif section headings, "label · hint · action" rows.
 export function SettingsView(d: SettingsData) {
+  // Nothing about plans shows on a deployment that doesn't sell one.
+  const showPlan = !d.owner && (d.plan.pro || d.plan.canManage || d.plan.offer !== null);
   const nav: NavItem[] = [
     { id: "profile", label: "Profile" },
     { id: "appearance", label: "Appearance" },
     { id: "security", label: "Sign-in & security" },
+    ...(showPlan ? [{ id: "plan", label: "Plan" }] : []),
     { id: "ai", label: "Your AI" },
     ...(d.owner ? [] : [{ id: "api-key", label: "API key" }]),
     { id: "usage", label: "Usage" },
@@ -114,11 +121,40 @@ export function SettingsView(d: SettingsData) {
             </Row>
           </Section>
 
+          {showPlan && (
+            <Section id="plan" title="Plan" description="Every feature is free. Pro pays for the AI, so the tutor works without a key or a download.">
+              <Row
+                label={d.plan.pro ? "Pro" : "Free"}
+                hint={
+                  !d.plan.pro ? (
+                    "You use the AI in your browser, one on your computer, or your own Groq key."
+                  ) : d.plan.renews ? (
+                    "Your sessions run on Confu's keys, with a daily allowance. See Usage."
+                  ) : d.plan.until ? (
+                    <>
+                      Until <LocalTime iso={d.plan.until} withTime />. It won&apos;t renew by itself.
+                    </>
+                  ) : undefined
+                }
+              >
+                {d.plan.canManage ? <ManageBilling /> : <span className="text-sm">{d.plan.pro ? "Active" : "Your plan"}</span>}
+              </Row>
+              {!d.plan.pro && d.plan.offer && (
+                <Row label="Go Pro" hint="Monthly, cancel any time. Or an Exam Pass: the same thing for two weeks, paid once. If you've just paid, reload in a moment.">
+                  <UpgradeButtons currency={d.plan.offer} />
+                </Row>
+              )}
+            </Section>
+          )}
+
           <Section
             id="ai"
             title="Your AI"
-            description="Confu is free and open source. The tutor runs on an AI you bring, so there's nothing to pay Confu for."
+            description="Confu is free and open source. The tutor runs on whichever of these you like, and you can switch in any session."
           >
+            <Row label="In your browser" hint="A small open model that downloads once, then runs on your own graphics card. No key, and your questions stay on this device.">
+              <span className="text-sm text-muted">Under Tutors</span>
+            </Row>
             <Row label="A Groq API key" hint="Free at console.groq.com. Add it below and every session uses it. Groq's free tier has daily limits; see Usage.">
               <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className={`${ghostButtonClass} py-1 text-xs`}>
                 Get a key
@@ -126,7 +162,7 @@ export function SettingsView(d: SettingsData) {
             </Row>
             <Row
               label="An AI on your computer"
-              hint="Signed in to Claude, ChatGPT (Codex), Gemini or Grok on a Mac, Windows or Linux computer? Pick it from Tutors in any session. Confu asks once, then connects by itself."
+              hint="Running Ollama, or signed in to Claude, ChatGPT (Codex), Gemini or Grok on a Mac, Windows or Linux computer? Pick it from Tutors in any session. Confu asks once, then connects by itself."
             >
               <span className="text-sm text-muted">In a session</span>
             </Row>

@@ -7,6 +7,7 @@ import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components
 import { Markdown } from "@/components/workspace/Markdown";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
 import { bibKeys, toBibtex, type BibPaper } from "@/lib/bibtex";
+import { cite, citeAll, CITE_STYLES, isCiteStyle, type Citation, type CiteStyle } from "@/lib/citations";
 import { connectZotero, sendNotesToZotero, type ZoteroAccount } from "@/lib/import/zotero";
 import { hasPaperNotes, paperNoteText, paperStatus, STATUS_LABEL, type PaperReview } from "@/lib/paper";
 import { track } from "@/lib/telemetry";
@@ -14,8 +15,8 @@ import type { SessionDoc } from "@/lib/types";
 import type { PaperTool } from "./PaperPanel";
 import { useModal } from "@/components/Modal";
 
-// The paper tools behind the Papers panel's buttons: BibTeX export, sending
-// notes to Zotero, a related-work draft and a side-by-side comparison.
+// The paper tools behind the Papers panel's buttons: citations in any
+// style, sending notes to Zotero, a related-work draft and a side-by-side comparison.
 
 const bibOf = (d: SessionDoc): BibPaper => ({
   title: d.title,
@@ -25,6 +26,10 @@ const bibOf = (d: SessionDoc): BibPaper => ({
   doi: d.meta.doi ?? null,
   arxiv_id: d.meta.arxiv_id ?? null,
   url: d.sourceUrl,
+  volume: d.meta.volume ?? null,
+  issue: d.meta.issue ?? null,
+  pages: d.meta.pages ?? null,
+  pmid: d.meta.pmid ?? null,
 });
 
 function download(name: string, text: string, type: string) {
@@ -34,11 +39,105 @@ function download(name: string, text: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportBibtex(papers: SessionDoc[], title: string) {
-  if (!papers.length) return toast("Add a paper first.");
-  download(`${title.replace(/[^\w-]+/g, "-").slice(0, 60) || "confu"}.bib`, toBibtex(papers.map(bibOf)) + "\n", "application/x-bibtex");
-  track("paper.bibtex", { count: papers.length });
-  toast(`Downloaded ${papers.length} ${papers.length === 1 ? "reference" : "references"} as BibTeX.`);
+// Rich text where the clipboard takes it, so italics survive into Word and Docs.
+async function copyCitation(c: Citation, rich: boolean) {
+  try {
+    if (rich && typeof ClipboardItem !== "undefined") {
+      await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([c.html], { type: "text/html" }), "text/plain": new Blob([c.text], { type: "text/plain" }) })]);
+    } else await navigator.clipboard.writeText(c.text);
+    return true;
+  } catch {
+    toast("Couldn't copy. Select the text and copy it instead.", "error");
+    return false;
+  }
+}
+
+const STYLE_KEY = "confu:cite-style";
+
+// Every paper here in the style the student's field uses. The style is
+// remembered on this device.
+function Cite({ papers, title }: { papers: SessionDoc[]; title: string }) {
+  const [style, setStyle] = useState<CiteStyle>(() => {
+    try {
+      const saved = localStorage.getItem(STYLE_KEY);
+      return isCiteStyle(saved) ? saved : "apa";
+    } catch {
+      return "apa";
+    }
+  });
+  const [copied, setCopied] = useState<string | null>(null);
+  const spec = CITE_STYLES.find((s) => s.id === style)!;
+  const rich = style !== "bibtex" && style !== "ris";
+
+  function pick(next: CiteStyle) {
+    setStyle(next);
+    setCopied(null);
+    try {
+      localStorage.setItem(STYLE_KEY, next);
+    } catch {}
+  }
+
+  async function copy(id: string, c: Citation) {
+    if (!(await copyCitation(c, rich))) return;
+    setCopied(id);
+    track("paper.cite", { style, all: id === "all" });
+  }
+
+  if (!papers.length) return <p className="text-sm text-muted">Add a paper first.</p>;
+  return (
+    <div className="space-y-4">
+      <div role="radiogroup" aria-label="Citation style" className="flex flex-wrap gap-1.5">
+        {CITE_STYLES.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="radio"
+            aria-checked={style === s.id}
+            title={s.hint}
+            onClick={() => pick(s.id)}
+            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${style === s.id ? "border-ink bg-ink text-on-ink" : "border-ink/25 text-muted hover:border-ink hover:text-ink"}`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {papers.map((d) => {
+          const c = cite(bibOf(d), style);
+          return (
+            <li key={d.id} className="flex items-start gap-3 px-3.5 py-3">
+              {rich ? (
+                <p className="min-w-0 flex-1 text-sm leading-relaxed break-words select-text" dangerouslySetInnerHTML={{ __html: c.html }} />
+              ) : (
+                <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre select-text">{c.text.trim()}</pre>
+              )}
+              <button type="button" onClick={() => void copy(d.id, c)} className="w-16 shrink-0 rounded-md border border-ink/30 px-2 py-1 text-xs font-medium transition hover:border-ink hover:bg-paper">
+                {copied === d.id ? "Copied" : "Copy"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted">Built from the paper&apos;s record. Check names, capitals and page numbers before you hand it in.</p>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => void copy("all", citeAll(papers.map(bibOf), style))} className={`${ghostButtonClass} py-1.5 text-xs`}>
+            {copied === "all" ? "Copied" : papers.length > 1 ? `Copy all ${papers.length}` : "Copy"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              download(`${title.replace(/[^\w-]+/g, "-").slice(0, 60) || "confu"}.${spec.ext}`, citeAll(papers.map(bibOf), style).text, spec.type);
+              track("paper.cite_export", { style, count: papers.length });
+            }}
+            className={`${buttonClass} py-1.5 text-xs`}
+          >
+            Download .{spec.ext}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 const hasNotes = (d: SessionDoc, r: PaperReview | undefined) => Boolean(hasPaperNotes(r) || d.meta.xray?.tldr);
@@ -67,13 +166,15 @@ export function PaperTools({
   papers,
   reviews,
   goal,
+  title,
   onClose,
 }: {
-  tool: Exclude<PaperTool, "bibtex">;
+  tool: PaperTool;
   sessionId: string;
   papers: SessionDoc[];
   reviews: Record<string, PaperReview>;
   goal: string;
+  title: string; // the session's, for the exported file's name
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -82,7 +183,7 @@ export function PaperTools({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const titles: Record<typeof tool, string> = { zotero: "Send notes to Zotero", related: "Draft related work", compare: "Compare papers" };
+  const titles: Record<PaperTool, string> = { cite: "Cite papers", zotero: "Send notes to Zotero", related: "Draft related work", compare: "Compare papers" };
   const dialogRef = useModal(true, onClose);
   return createPortal(
     <div className="animate-fade fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-3 backdrop-blur-[2px] sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -99,6 +200,7 @@ export function PaperTools({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {tool === "cite" && <Cite papers={papers} title={title} />}
           {tool === "zotero" && <ZoteroSend papers={papers} reviews={reviews} />}
           {tool === "related" && <RelatedWork sessionId={sessionId} papers={papers} reviews={reviews} goal={goal} />}
           {tool === "compare" && <Compare sessionId={sessionId} papers={papers} />}

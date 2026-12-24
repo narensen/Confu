@@ -10,6 +10,7 @@ import { harnessById, type HarnessId } from "@/lib/harnesses";
 import { HarnessBar } from "@/components/workspace/HarnessBar";
 import { getLocalLlmSnapshot, subscribeLocalLlm, teachWithBrowserLlm } from "@/lib/local-llm/client";
 import { findLocalModel } from "@/lib/local-llm/models";
+import { docLens, type Lens } from "@/lib/discipline";
 import { hashText } from "@/lib/hash";
 import type { KeyInfo } from "@/lib/groq-keys";
 import { emptyReview, isPaperDoc, paperStatus, statusPatch, type PaperReview, type PaperXRay } from "@/lib/paper";
@@ -34,7 +35,7 @@ import { PackSources, PendingSourceCard, pendingSource } from "@/components/pack
 import { ExplainBack } from "@/components/workspace/ExplainBack";
 import { PagePins } from "@/components/workspace/PagePins";
 import { LiteratureMap } from "@/components/paper/LiteratureMap";
-import { exportBibtex, PaperTools } from "@/components/paper/PaperTools";
+import { PaperTools } from "@/components/paper/PaperTools";
 import type { PaperTool } from "@/components/paper/PaperPanel";
 import { QuickPaperStart } from "@/components/paper/QuickPaperStart";
 import { addLater, removeLater, useLater, type GoalHint, type GoalLink, type GoalPaper } from "@/lib/goal-later";
@@ -61,6 +62,7 @@ import {
 } from "@/lib/types";
 import type { HighlightColor } from "@/lib/highlights";
 import { DocTabs } from "./DocTabs";
+import type { Currency } from "@/lib/plans";
 import { KeyGate } from "./KeyGate";
 import type { UploadItem } from "./FilesPanel";
 import { AudioBar } from "./AudioBar";
@@ -91,6 +93,7 @@ type Props = {
   initialSaved?: SavedAnswer[]; // tutor answers kept under Highlights (migration 0041)
   // Regular users bring their own Groq key; admins use the server's.
   needsKey: boolean;
+  proCurrency?: Currency | null; // set where Pro is on sale
   initialKey: KeyInfo | null;
   // Paper sessions: reading status & scratchpad notes per paper.
   initialReviews: PaperReview[];
@@ -150,6 +153,7 @@ export function Workspace({
   initialMessages,
   initialSaved,
   needsKey,
+  proCurrency = null,
   initialKey,
   initialReviews,
 }: Props) {
@@ -198,6 +202,11 @@ export function Workspace({
   const [researchGoal, setResearchGoal] = useState(session.researchGoal);
   const [storedReviews, setStoredReviews] = useState<Record<string, PaperReview>>(() =>
     Object.fromEntries(initialReviews.map((r) => [r.document_id, r])),
+  );
+  // Study sessions can hold papers too: they get Paper X-Ray & live citation peek.
+  const paperIds = useMemo(
+    () => new Set(isExam ? [] : docs.filter((d) => isPaper || isPaperDoc(d, storedReviews)).map((d) => d.id)),
+    [docs, isExam, isPaper, storedReviews],
   );
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
   const [focusMode, setFocusMode] = useState(false);
@@ -547,6 +556,7 @@ export function Workspace({
           docs.filter((d) => citing.includes(d.id)).map((d) => d.label),
           activeDoc?.label,
         ),
+        lens: activeDoc && (isPaper || paperIds.has(activeDoc.id)) ? docLens(activeDoc) : undefined,
       });
       const content = req.image ? (baseContent.trim() ? baseContent : "") : baseContent;
       const meta = { page_number: where?.page ?? null, document_id: where?.documentId ?? null };
@@ -800,7 +810,7 @@ export function Workspace({
         window.setTimeout(refreshProgress, 10000);
       }
     },
-    [activeDoc, activeTopic, citeIds, docs, labelOf, locked, multi, page, refreshProgress, revealGate, revealTutor, session.id, topics],
+    [activeDoc, activeTopic, citeIds, docs, isPaper, labelOf, locked, multi, page, paperIds, refreshProgress, revealGate, revealTutor, session.id, topics],
   );
 
   // Keep a tutor answer. It is copied (with the question it answered) under
@@ -1384,11 +1394,6 @@ export function Workspace({
     [session.id, supabase],
   );
 
-  // Study sessions can hold papers too: they get Paper X-Ray & live citation peek.
-  const paperIds = useMemo(
-    () => new Set(isExam ? [] : docs.filter((d) => isPaper || isPaperDoc(d, storedReviews)).map((d) => d.id)),
-    [docs, isExam, isPaper, storedReviews],
-  );
   // Gently promote an unread paper to "Reading" once the reader scrolls past page 1.
   useEffect(() => {
     if (!activeId || page < 2 || (!isPaper && !paperIds.has(activeId))) return;
@@ -1418,7 +1423,7 @@ export function Workspace({
         for (const p of papers) updateReview(p.id, {}, false);
         toast(
           papers.length === 1
-            ? `“${papers[0].title}” is a research paper. Open Paper X-Ray for its brief, notation & live citation peek.`
+            ? `“${papers[0].title}” is a research paper. Open Paper X-Ray for its brief, glossary & live citation peeks.`
             : `Found ${papers.length} research papers. Open one for Paper X-Ray & live citation peek.`,
         );
       } catch {}
@@ -1457,9 +1462,21 @@ export function Workspace({
     setDocs((list) => list.map((d) => (d.id === docId ? { ...d, meta: { ...d.meta, exam_sheet } } : d)));
   }, []);
 
-  // The literature map and the paper tools (BibTeX, Zotero, related work, compare).
+  // The student's choice of reading lens, kept on the document. Its record is
+  // read again first, so a brief saved meanwhile isn't overwritten.
+  const saveLens = useCallback(
+    async (docId: string, lens: Lens) => {
+      setDocs((list) => list.map((d) => (d.id === docId ? { ...d, meta: { ...d.meta, lens } } : d)));
+      const { data, error } = await supabase.from("documents").select("meta").eq("id", docId).single();
+      const saved = error ? error : (await supabase.from("documents").update({ meta: { ...((data?.meta as object | null) ?? {}), lens } }).eq("id", docId)).error;
+      if (saved) toast("Couldn't save the lens. It applies until you reload.", "error");
+    },
+    [supabase],
+  );
+
+  // The literature map and the paper tools (citations, Zotero, related work, compare).
   const [mapOpen, setMapOpen] = useState(false);
-  const [paperTool, setPaperTool] = useState<Exclude<PaperTool, "bibtex"> | null>(null);
+  const [paperTool, setPaperTool] = useState<PaperTool | null>(null);
   const paperDocs = useMemo(() => docs.filter((d) => paperIds.has(d.id)), [docs, paperIds]);
 
   // Uploaded through "Add paper" in a study session: mark them as papers,
@@ -1980,6 +1997,7 @@ export function Workspace({
       onSelectDoc: selectDoc,
       onUpdate: updateReview,
       onXRaySaved,
+      onLens: (docId, lens) => void saveLens(docId, lens),
       onResearchGoal: saveResearchGoal,
       fetching: uploadStatus,
       paperIds,
@@ -1996,7 +2014,7 @@ export function Workspace({
       paperIndex: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.index : null,
       renderCrop: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.renderCrop : null,
       onPinToViewer: (pin) => addStickyPin({ ...pin, docId: activeDoc?.id, docLabel: activeDoc?.label }),
-      onTool: (t) => (t === "bibtex" ? exportBibtex(paperDocs, session.title) : setPaperTool(t)),
+      onTool: setPaperTool,
     },
     exam: {
       examDate,
@@ -2060,7 +2078,7 @@ export function Workspace({
       {
         id: "add",
         label: isPaper ? "Add papers" : "Add material",
-        hint: isPaper ? "By arXiv ID, DOI, link or title" : "PDFs, slides, web pages, lectures, Drive, Zotero",
+        hint: isPaper ? "By DOI, PMID, arXiv ID, link or title" : "PDFs, slides, web pages, lectures, Drive, Zotero",
         run: () => (isPaper ? setAddPaperOpen(true) : setAddMaterialOpen(true)),
       },
       { id: "full", label: focusMode ? "Leave full screen" : "Full screen", keys: "z", run: toggleFocus },
@@ -2095,6 +2113,7 @@ export function Workspace({
           <KeyGate
             sessionId={session.id}
             notice={keyNotice}
+            proCurrency={proCurrency}
             onSaved={(info) => {
               setKeyInfo(info);
               setKeyNotice(null);
@@ -2252,6 +2271,7 @@ export function Workspace({
                 isPaper={isPaper || paperIds.has(activeDoc.id)}
                 xray={activeDoc.meta.xray ?? null}
                 isExam={isExam}
+                lens={docLens(activeDoc)}
                 examSheet={activeDoc.meta.exam_sheet ?? null}
                 paperStatus={paperStatus(reviews[activeDoc.id])}
                 onMarkRead={handleMarkRead}
@@ -2465,6 +2485,7 @@ export function Workspace({
           sessionId={session.id}
           papers={paperDocs}
           reviews={reviews}
+          title={session.title}
           goal={researchGoal || (plan ? plan.goal_title || plan.goal : "")}
           onClose={() => setPaperTool(null)}
         />

@@ -7,7 +7,7 @@ import type { PaperMeta } from "@/lib/pdf/add-paper";
 import { openRecommendPapers } from "./RecommendDialog";
 
 // Direct, zero-friction landing canvas inside an empty paper session:
-// paste an arXiv ID/URL, DOI, title, or drop PDFs straight onto the reader.
+// paste a DOI, PMID, arXiv ID, link or title, or drop PDFs straight onto the reader.
 export function QuickPaperStart({
   busy,
   onAddPapers,
@@ -45,10 +45,10 @@ export function QuickPaperStart({
       if (!res.ok) throw new Error(json.error ?? "Couldn't find that paper.");
       const papers = (json.results ?? []).map((r) => r.paper).filter((p): p is PaperMeta => Boolean(p));
       if (!papers.length) {
-        setError("Nothing matched. Try an arXiv ID (e.g. 1706.03762), a DOI, or a full title.");
+        setError("Nothing matched. Try a DOI, a PMID (e.g. PMID: 32678530), an arXiv ID, or the full title.");
         return;
       }
-      // Exact identifier (arXiv ID, DOI, PDF URL) -> fetch & open immediately!
+      // Exact identifier (DOI, PMID, arXiv ID, PDF URL) -> fetch & open immediately!
       if (json.mode !== "search" || papers.length === 1) {
         onAddPapers(papers);
         setQuery("");
@@ -85,7 +85,7 @@ export function QuickPaperStart({
         <Eyebrow>Research reader</Eyebrow>
         <h2 className="mt-1 font-serif text-3xl leading-tight tracking-tight">Drop a paper, start reading.</h2>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Paste an arXiv ID, link, DOI, or title — or drop a PDF right here. Hover any citation, figure, or equation while you read to peek and pin it without losing your place.
+          Paste a DOI, PubMed or preprint link, or a title, or drop a PDF right here. Hover any citation, footnote, figure or equation while you read to peek and pin it without losing your place.
         </p>
 
         <form onSubmit={submit} className="mt-5 flex gap-2">
@@ -94,8 +94,8 @@ export function QuickPaperStart({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             disabled={looking || busy}
-            placeholder="1706.03762, https://arxiv.org/abs/…, DOI, or title"
-            aria-label="arXiv ID, DOI, link or paper title"
+            placeholder="DOI, PMID, PMC, arXiv, bioRxiv, SSRN, title, or PDF"
+            aria-label="DOI, PMID, arXiv ID, link or paper title"
             className={`${inputClass} flex-1 font-mono text-[13px]`}
           />
           <button disabled={looking || busy || query.trim().length < 2} className={`${buttonClass} shrink-0 px-4`}>

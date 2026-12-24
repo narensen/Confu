@@ -28,7 +28,7 @@ export default function PrivacyPage() {
               <b>Google Drive:</b> Confu only sees the files you pick (or ask it to convert), only to bring them into your
               sessions. We never sell Google data, use it for ads, or train AI on it.
             </>,
-            <>Confu takes no payments. The AI runs on a Groq key you add, or on an AI tool on your own computer.</>,
+            <>If you buy Hosted Pro, Dodo Payments takes the payment. Confu never sees your card or UPI details, only what you bought and until when.</>,
             <>Nothing you make is public unless you choose to share it (a study pack, a Wrapped page, a sitting card, a miss map, a crib, a reading list, a library hour, or a section page), and you can take it down any time.</>,
             <>We don&apos;t sell your data, show ads, or use tracking or analytics cookies, and we don&apos;t train AI models on your material.</>,
           ]}
@@ -303,13 +303,17 @@ export default function PrivacyPage() {
               provider&apos;s own privacy policy applies. Confu&apos;s servers never see that tool&apos;s login.
             </>,
             <>
+              <b>Dodo Payments</b>: sells Hosted Pro, only if you buy it. It gets your name, email and an account number so we know
+              who paid.
+            </>,
+            <>
               <b>Resend</b>: sends our emails.
             </>,
             <>
               <b>Vercel</b>: hosts the website.
             </>,
             <>
-              <b>Public research databases</b> (OpenAlex, Semantic Scholar, arXiv and Crossref): to find papers and map
+              <b>Public research databases</b> (OpenAlex, Semantic Scholar, arXiv, Crossref, PubMed, Europe PMC and bioRxiv): to find papers and map
               their citations, we send them paper titles and identifiers, including the first lines of a PDF&apos;s first page
               when checking whether it&apos;s a research paper. Nothing that identifies you is sent.
             </>,

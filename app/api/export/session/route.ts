@@ -1,4 +1,6 @@
 import { connection } from "next/server";
+import { clozeField, splitCloze } from "@/lib/cloze";
+import { LENS } from "@/lib/discipline";
 import type { ExamSheet } from "@/lib/exam";
 import { colorOf, HIGHLIGHT_COLORS } from "@/lib/highlights";
 import { paperNoteText, type PaperReview, type PaperXRay } from "@/lib/paper";
@@ -37,7 +39,7 @@ export async function GET(request: Request) {
       const back = revealFor(item);
       if (!back) return [];
       const front = [cue.quote ? `“${cue.quote}”` : "", cue.question].filter(Boolean).join("<br><br>");
-      return [`${cell(front)}\t${cell(`${back.label}: ${back.body}`)}\t${tag} confu::${item.source}`];
+      return [`Basic\t${cell(front)}\t${cell(`${back.label}: ${back.body}`)}\t${tag} confu::${item.source}`];
     });
     // Also export Exam Cram Sheet formulas & pitfalls and Paper X-Ray notation
     // using Anki's native MathJax \(...\) syntax so equations render cleanly.
@@ -49,25 +51,46 @@ export async function GET(request: Request) {
           const where = f.page ? ` (${d.title} · p. ${f.page})` : ` (${d.title})`;
           const front = `<b>${cell(f.term)}</b><br><small>${cell(where.trim())}</small>`;
           const parts = [f.latex ? `\\(${cell(f.latex)}\\)` : "", f.answer ? cell(f.answer) : ""].filter(Boolean);
-          if (parts.length) rows.push(`${front}\t${parts.join("<br><br>")}\t${tag} confu::exam-formula`);
+          if (parts.length) rows.push(`Basic\t${front}\t${parts.join("<br><br>")}\t${tag} confu::exam-formula`);
         }
         for (const tr of sheet.traps ?? []) {
           const where = tr.page ? ` (${d.title} · p. ${tr.page})` : ` (${d.title})`;
           const front = `<b>Pitfall: ${cell(tr.title)}</b><br><small>${cell(where.trim())}</small>`;
           const back = [cell(tr.detail), tr.fix ? `<b>Check:</b> ${cell(tr.fix)}` : ""].filter(Boolean).join("<br><br>");
-          if (back) rows.push(`${front}\t${back}\t${tag} confu::exam-pitfall`);
+          if (back) rows.push(`Basic\t${front}\t${back}\t${tag} confu::exam-pitfall`);
         }
       }
       const xray = d.meta?.xray;
       if (xray?.notation?.length) {
+        const math = LENS[xray.lens ?? "stem"].glossary.math; // terms and authorities are words, not symbols
         for (const sym of xray.notation) {
           const where = sym.page ? `${d.title} · p. ${sym.page}` : d.title;
-          const front = `\\(${cell(sym.symbol)}\\)<br><small>${cell(where)}</small>`;
-          rows.push(`${front}\t${cell(sym.meaning)}\t${tag} confu::paper-notation`);
+          const front = `${math ? `\\(${cell(sym.symbol)}\\)` : `<b>${cell(sym.symbol)}</b>`}<br><small>${cell(where)}</small>`;
+          rows.push(`Basic\t${front}\t${cell(sym.meaning)}\t${tag} confu::paper-notation`);
         }
       }
     }
-    const body = ["#separator:tab", "#html:true", "#tags column:3", ...rows].join("\n");
+    // Each highlight as a fill-in-the-blank, in the sentence it came from.
+    const titles = new Map(ankiDocs.map((d) => [d.id, d.title]));
+    const { data: marked } = ankiDocs.length
+      ? await supabase.from("highlights").select("document_id, page_number, selected_text, note").in("document_id", [...titles.keys()]).eq("kind", "text").order("page_number").limit(300)
+      : { data: [] };
+    const marks = (marked ?? []) as { document_id: string; page_number: number; selected_text: string | null; note: string | null }[];
+    if (marks.length) {
+      const { data: pageRows } = await supabase
+        .from("document_pages")
+        .select("document_id, page_number, content")
+        .in("document_id", [...new Set(marks.map((h) => h.document_id))])
+        .in("page_number", [...new Set(marks.map((h) => h.page_number))]);
+      const pages = new Map((pageRows ?? []).map((p) => [`${p.document_id}:${p.page_number}`, String(p.content ?? "")]));
+      for (const h of marks) {
+        const cloze = splitCloze(pages.get(`${h.document_id}:${h.page_number}`) ?? "", h.selected_text ?? "");
+        if (!cloze) continue;
+        const extra = [h.note ? cell(h.note) : "", `<small>${cell(titles.get(h.document_id) ?? "PDF")} · p. ${h.page_number}</small>`].filter(Boolean).join("<br>");
+        rows.push(`Cloze\t${clozeField(cloze, cell)}\t${extra}\t${tag} confu::cloze`);
+      }
+    }
+    const body = ["#separator:tab", "#html:true", "#notetype column:1", "#tags column:4", ...rows].join("\n");
     return new Response(body, {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="${slug}-anki.txt"`, "Cache-Control": "no-store" },
     });
@@ -162,15 +185,17 @@ export async function GET(request: Request) {
       const xray = (d.meta as { xray?: PaperXRay } | null)?.xray;
       out.push(`### ${one(d.title) || "Paper"}`, "");
       if (xray?.tldr) {
-        out.push(`**Core bet:** ${xray.tldr}`, "");
-        if (xray.problem) out.push(`- Problem: ${xray.problem}`);
-        if (xray.method) out.push(`- Method: ${xray.method}`);
-        if (xray.evidence) out.push(`- Evidence: ${xray.evidence}`);
+        const names = LENS[xray.lens ?? "stem"].brief;
+        out.push(`**${names.lead}:** ${xray.tldr}`, "");
+        if (xray.problem) out.push(`- ${names.problem}: ${xray.problem}`);
+        if (xray.method) out.push(`- ${names.method}: ${xray.method}`);
+        if (xray.evidence) out.push(`- ${names.evidence}: ${xray.evidence}`);
         out.push("");
       }
       if (xray?.notation?.length) {
-        out.push("**Notation**", "");
-        for (const s of xray.notation) out.push(`- $${s.symbol}$${s.page ? ` (p. ${s.page})` : ""}: ${s.meaning}`);
+        const { tab, math } = LENS[xray.lens ?? "stem"].glossary;
+        out.push(`**${tab}**`, "");
+        for (const s of xray.notation) out.push(`- ${math ? `$${s.symbol}$` : `**${s.symbol}**`}${s.page ? ` (p. ${s.page})` : ""}: ${s.meaning}`);
         out.push("");
       }
       const note = paperNoteText(r).trim();
@@ -193,14 +218,14 @@ export async function GET(request: Request) {
         out.push("");
       }
       if (sheet.formulas?.length) {
-        out.push("**Formulas & definitions**", "");
+        out.push(`**${LENS[sheet.lens ?? "stem"].cram.cards}**`, "");
         for (const f of sheet.formulas) {
           out.push(`- **${f.term}**${f.latex ? ` — $${f.latex}$` : ""}${f.page ? ` (p. ${f.page})` : ""}: ${f.answer}`);
         }
         out.push("");
       }
       if (sheet.traps?.length) {
-        out.push("**Pitfalls & edge cases**", "");
+        out.push(`**${LENS[sheet.lens ?? "stem"].cram.traps}**`, "");
         for (const tr of sheet.traps) {
           out.push(`- **${tr.title}**${tr.page ? ` (p. ${tr.page})` : ""}: ${tr.detail}${tr.fix ? ` *Check:* ${tr.fix}` : ""}`);
         }

@@ -6,6 +6,8 @@ import net from "node:net";
 // Scholarly lookups for paper sessions.
 //   arXiv IDs -> arXiv API (authoritative)
 //   DOIs      -> Crossref (authoritative); open-access PDFs from Semantic Scholar / OpenAlex
+//   PMIDs, PMCIDs -> Europe PMC; PDFs from PubMed Central's open-access bucket
+//   bioRxiv, medRxiv, chemRxiv, PsyArXiv/OSF, SSRN, NBER links -> their DOI
 //   search, citations -> Semantic Scholar when reachable (set SEMANTIC_SCHOLAR_API_KEY:
 //                        the shared anonymous pool is often rate-limited), else arXiv + OpenAlex
 //                        (set OPENALEX_API_KEY: keyless requests share a tiny per-IP daily budget).
@@ -23,6 +25,12 @@ export type PaperMeta = {
   url: string; // landing page
   pdf_url: string | null; // open-access PDF, if known
   cited_by?: number | null;
+  pmid?: string | null;
+  pmcid?: string | null;
+  // For citations (lib/citations.ts), when the source gives them.
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
 };
 
 const UA = `Confu/1.0 (research reading assistant${process.env.OPENALEX_MAILTO ? `; mailto:${process.env.OPENALEX_MAILTO}` : ""})`;
@@ -30,11 +38,83 @@ const TIMEOUT = 15_000;
 
 /* ------------------------------------------------------------- identifiers */
 
-export type Identifier = { kind: "arxiv"; id: string } | { kind: "doi"; doi: string } | { kind: "pdf"; url: string } | { kind: "query"; q: string };
+export type Identifier =
+  | { kind: "arxiv"; id: string }
+  | { kind: "doi"; doi: string; pdf?: string } // pdf: where this server keeps it, tried when nothing better is known
+  | { kind: "pmid"; id: string }
+  | { kind: "pmcid"; id: string } // with its PMC prefix
+  | { kind: "epmc"; source: string; id: string } // any other Europe PMC record, e.g. a preprint (PPR)
+  | { kind: "chemrxiv"; item: string } // an article page without its DOI in the link
+  | { kind: "pdf"; url: string }
+  | { kind: "query"; q: string };
 
 const ARXIV_NEW = /(\d{4}\.\d{4,5})(v\d+)?/;
 const ARXIV_OLD = /([a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?/i;
 const DOI = /\b(10\.\d{4,9}\/[^\s"<>]+)/i;
+
+// OSF hosts many preprint servers; each has its own DOI prefix.
+const OSF_PREFIX: Record<string, string> = { psyarxiv: "10.31234", socarxiv: "10.31235", osf: "10.31219", edarxiv: "10.35542", metaarxiv: "10.31222", lawarxiv: "10.31228" };
+
+function hostOf(input: string): string {
+  try {
+    return new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+// A preprint server's or index's link or ID, turned into something the free
+// scholarly databases know.
+function parseServer(input: string): Identifier | null {
+  const pmid = input.match(/^(?:pmid|pubmed)\s*:?\s*(\d{1,8})$/i) ?? input.match(/^(\d{7,8})$/);
+  if (pmid) return { kind: "pmid", id: pmid[1] };
+  const pmc = input.match(/^(?:pmcid\s*:?\s*)?(PMC\d{3,9})(?:\.\d+)?$/i) ?? input.match(/^pmcid\s*:?\s*(\d{3,9})$/i);
+  if (pmc) return { kind: "pmcid", id: `PMC${pmc[1].replace(/^PMC/i, "")}` };
+  const ssrnId = input.match(/^ssrn\s*:?\s*(\d{4,9})$/i);
+  if (ssrnId) return { kind: "doi", doi: `10.2139/ssrn.${ssrnId[1]}` };
+  const nberId = input.match(/^nber\s*:?\s*(?:working paper\s*(?:no\.?\s*)?)?w?(\d{1,6})$/i);
+  if (nberId) return nber(nberId[1]);
+
+  if (!/^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\//i.test(input)) return null;
+  const host = hostOf(input);
+  const on = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+
+  if (on("ncbi.nlm.nih.gov") || on("europepmc.org")) {
+    const inPmc = input.match(/\b(PMC\d{3,9})\b/i);
+    if (inPmc) return { kind: "pmcid", id: inPmc[1].toUpperCase() };
+    const inPubmed = input.match(/(?:pubmed\.ncbi\.nlm\.nih\.gov|\/pubmed|\/MED)\/(\d{1,8})\b/i);
+    if (inPubmed) return { kind: "pmid", id: inPubmed[1] };
+    const other = input.match(/\/(?:article|abstract)\/([A-Z]{2,4})\/([A-Z0-9]+)/i);
+    if (other) return { kind: "epmc", source: other[1].toUpperCase(), id: other[2].toUpperCase() };
+  }
+  if (on("biorxiv.org") || on("medrxiv.org")) {
+    const m = input.match(/(10\.\d{4,9}\/[\d.]+\d)(v\d+)?/);
+    if (m) return { kind: "doi", doi: m[1], pdf: `https://www.${on("medrxiv.org") ? "medrxiv" : "biorxiv"}.org/content/${m[1]}${m[2] ?? "v1"}.full.pdf` };
+  }
+  if (on("chemrxiv.org")) {
+    const doi = input.match(DOI);
+    if (doi) return { kind: "doi", doi: doi[1].replace(/[?#].*$/, "") };
+    const item = input.match(/article-details\/([a-f0-9]{16,32})/i);
+    if (item) return { kind: "chemrxiv", item: item[1] };
+  }
+  if (on("psyarxiv.com") || on("osf.io")) {
+    const doi = input.match(/10\.\d{4,9}\/osf\.io\/([a-z0-9]{5})(?:_v\d+)?/i);
+    const m = doi ? null : input.match(/osf\.io\/preprints\/(?:([a-z]+)\/)?([a-z0-9]{5})(?:_v\d+)?(?=[/?#]|$)/i) ?? input.match(/(psyarxiv)\.com\/([a-z0-9]{5})(?=[/?#]|$)/i);
+    const id = (doi?.[1] ?? m?.[2])?.toLowerCase();
+    if (id) return { kind: "doi", doi: doi ? doi[0] : `${OSF_PREFIX[m?.[1]?.toLowerCase() ?? "osf"] ?? OSF_PREFIX.osf}/osf.io/${id}`, pdf: `https://osf.io/${id}/download` };
+  }
+  if (on("ssrn.com")) {
+    const m = input.match(/abstract(?:_?id)?=(\d{4,9})/i) ?? input.match(/ssrn\.(\d{4,9})/i);
+    if (m) return { kind: "doi", doi: `10.2139/ssrn.${m[1]}` };
+  }
+  if (on("nber.org")) {
+    const m = input.match(/\/(?:papers|working_papers)\/w(\d{1,6})\b/i);
+    if (m) return nber(m[1]);
+  }
+  return null;
+}
+
+const nber = (n: string): Identifier => ({ kind: "doi", doi: `10.3386/w${n}`, pdf: `https://www.nber.org/system/files/working_papers/w${n}/w${n}.pdf` });
 
 export function parseIdentifier(raw: string): Identifier {
   const input = raw.trim().replace(/[.,;]+$/, "");
@@ -47,14 +127,25 @@ export function parseIdentifier(raw: string): Identifier {
   }
   if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(input)) return { kind: "arxiv", id: input.replace(/v\d+$/, "") };
 
+  const server = parseServer(input);
+  if (server) return server;
+
   const doi = input.match(DOI);
-  if (doi) return { kind: "doi", doi: decodeURIComponent(doi[1]).replace(/[)\].]+$/, "") };
+  if (doi) return { kind: "doi", doi: safeDecode(doi[1]).replace(/[)\].]+$/, "") };
 
   if (/^https?:\/\//i.test(input)) {
     if (/\.pdf($|[?#])/i.test(input)) return { kind: "pdf", url: input };
     return { kind: "query", q: input }; // unknown page; try it as a search
   }
   return { kind: "query", q: input };
+}
+
+function safeDecode(s: string) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s; // a stray % in a pasted link
+  }
 }
 
 /* ------------------------------------------------------------------ fetch */
@@ -294,7 +385,84 @@ function fromS2(p: S2Paper): PaperMeta {
 
 const s2IdFor = (p: { arxiv_id?: string | null; doi?: string | null }) => (p.arxiv_id ? `arXiv:${p.arxiv_id}` : p.doi ? `DOI:${p.doi}` : null);
 
+/* -------------------------------------------------------------- Europe PMC */
+
+type EPMCResult = {
+  id: string;
+  pmid?: string;
+  pmcid?: string;
+  doi?: string;
+  title?: string;
+  authorString?: string;
+  authorList?: { author?: { fullName?: string; firstName?: string; lastName?: string; collectiveName?: string }[] };
+  pubYear?: string;
+  journalInfo?: { volume?: string; issue?: string; journal?: { title?: string } };
+  bookOrReportDetails?: { publisher?: string };
+  pageInfo?: string;
+  abstractText?: string;
+  isOpenAccess?: string;
+  hasPDF?: string;
+  citedByCount?: number;
+};
+
+// PubMed Central's open-access articles, as files in its public bucket. The
+// website itself refuses downloads from servers. Null when it isn't open access.
+async function pmcPdf(pmcid: string): Promise<string | null> {
+  const bucket = "https://pmc-oa-opendata.s3.amazonaws.com";
+  try {
+    const res = await fetch(`${bucket}/?list-type=2&prefix=${pmcid}.`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(TIMEOUT) });
+    if (!res.ok) return null;
+    const xml = await res.text();
+    // Every version has a folder ("PMC123.2/PMC123.2.pdf"); the rest are supplements.
+    const versions = [...xml.matchAll(/<Key>(PMC\d+\.(\d+)\/PMC\d+\.\2\.pdf)<\/Key>/g)].sort((a, b) => Number(b[2]) - Number(a[2]));
+    return versions.length ? `${bucket}/${versions[0][1]}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function europePmc(query: string): Promise<PaperMeta | null> {
+  const params = new URLSearchParams({ query, format: "json", resultType: "core", pageSize: "1" });
+  const data = await getJson<{ resultList?: { result?: EPMCResult[] } }>(`https://www.ebi.ac.uk/europepmc/webservices/rest/search?${params}`);
+  const r = data?.resultList?.result?.[0];
+  if (!r?.title) return null;
+  const clean = (s: string) => decodeXml(decodeXml(s).replace(/<[^>]+>/g, " "));
+  const pmid = r.pmid ?? null;
+  const pmcid = r.pmcid ?? null;
+  const named = (r.authorList?.author ?? [])
+    .map((a) => a.collectiveName ?? ([a.firstName, a.lastName].filter(Boolean).join(" ") || a.fullName || ""))
+    .filter(Boolean);
+  return {
+    title: clean(r.title).replace(/\.$/, ""),
+    authors: named.length ? named : (r.authorString ?? "").replace(/\.$/, "").split(/,\s*/).filter(Boolean),
+    year: Number(r.pubYear) || null,
+    venue: r.journalInfo?.journal?.title ?? r.bookOrReportDetails?.publisher ?? null,
+    volume: r.journalInfo?.volume ?? null,
+    issue: r.journalInfo?.issue ?? null,
+    pages: r.pageInfo ?? null,
+    abstract: r.abstractText ? clean(r.abstractText) : null,
+    doi: r.doi ?? null,
+    arxiv_id: null,
+    pmid,
+    pmcid,
+    url: pmid ? `https://pubmed.ncbi.nlm.nih.gov/${pmid}/` : pmcid ? `https://pmc.ncbi.nlm.nih.gov/articles/${pmcid}/` : r.doi ? `https://doi.org/${r.doi}` : `https://europepmc.org/article/PPR/${r.id}`,
+    pdf_url: pmcid ? ((await pmcPdf(pmcid)) ?? (r.isOpenAccess === "Y" && r.hasPDF === "Y" ? `https://europepmc.org/articles/${pmcid}?pdf=render` : null)) : null,
+    cited_by: r.citedByCount ?? null,
+  };
+}
+
 /* ---------------------------------------------------------------- Crossref */
+
+function preprintServer(doi: string): string | null {
+  const d = doi.toLowerCase();
+  if (d.startsWith("10.26434/")) return "ChemRxiv";
+  if (d.startsWith("10.31234/")) return "PsyArXiv";
+  if (d.startsWith("10.31235/")) return "SocArXiv";
+  if (d.startsWith("10.31219/")) return "OSF Preprints";
+  if (d.startsWith("10.2139/ssrn")) return "SSRN Electronic Journal";
+  if (d.startsWith("10.3386/w")) return "National Bureau of Economic Research";
+  return null;
+}
 
 async function crossrefByDoi(doi: string): Promise<PaperMeta | null> {
   type CR = {
@@ -305,6 +473,12 @@ async function crossrefByDoi(doi: string): Promise<PaperMeta | null> {
       "container-title"?: string[];
       abstract?: string;
       URL?: string;
+      volume?: string;
+      issue?: string;
+      page?: string;
+      publisher?: string;
+      institution?: { name?: string }[];
+      type?: string;
     };
   };
   const data = await getJson<CR>(`https://api.crossref.org/works/${encodeURIComponent(doi)}`);
@@ -314,7 +488,11 @@ async function crossrefByDoi(doi: string): Promise<PaperMeta | null> {
     title: decodeXml(m.title[0]),
     authors: (m.author ?? []).map((a) => a.name ?? [a.given, a.family].filter(Boolean).join(" ")),
     year: m.issued?.["date-parts"]?.[0]?.[0] ?? null,
-    venue: m["container-title"]?.[0] ?? null,
+    // Preprints and working papers have no journal; their server or institution stands in.
+    venue: m["container-title"]?.[0] ? decodeXml(m["container-title"][0]) : preprintServer(doi) ?? m.institution?.[0]?.name ?? null,
+    volume: m.volume ?? null,
+    issue: m.issue ?? null,
+    pages: m.page ?? null,
     abstract: m.abstract ? decodeXml(m.abstract.replace(/<[^>]+>/g, " ")).replace(/^abstract\s*/i, "") : null,
     doi,
     arxiv_id: null,
@@ -325,6 +503,42 @@ async function crossrefByDoi(doi: string): Promise<PaperMeta | null> {
 
 /* ----------------------------------------------------------------- public */
 
+// One DOI: who and what from Crossref, an open-access PDF from whoever has one.
+async function byDoi(doi: string, pdf?: string): Promise<PaperMeta | null> {
+  const p = await crossrefByDoi(doi);
+  if (!p) {
+    const w = await getJson<OAWork>(oaUrl(`works/doi:${doi}`));
+    if (!w?.display_name) return null;
+    const oa = fromOpenAlex(w);
+    return { ...oa, pdf_url: oa.pdf_url ?? pdf ?? null };
+  }
+  // Open-access PDF and a missing abstract: Semantic Scholar, else a title-verified OpenAlex record.
+  const sp = await s2<S2Paper>(`paper/DOI:${encodeURIComponent(doi)}?fields=${S2_FIELDS}`);
+  const found = sp?.title && sameTitle(sp.title, p.title) ? fromS2(sp) : null;
+  const extra = found ?? (await openAlexWorkFor(p).then((w) => (w ? fromOpenAlex(w) : null)));
+  if (extra) {
+    p.pdf_url = extra.pdf_url;
+    p.abstract ??= extra.abstract;
+    p.arxiv_id = extra.arxiv_id;
+    p.cited_by = extra.cited_by;
+    if (p.arxiv_id && !p.pdf_url) p.pdf_url = `https://arxiv.org/pdf/${p.arxiv_id}`;
+  }
+  // A preprint server's own copy is the version that was asked for. (medRxiv and
+  // NBER often refuse servers, so an open copy found elsewhere comes first there.)
+  if (pdf && (!p.pdf_url || !/medrxiv\.org|nber\.org/.test(pdf))) p.pdf_url = pdf;
+  // Still nothing: biomedical papers are often free in PubMed Central.
+  if (!p.pdf_url || !p.abstract) {
+    const e = await europePmc(`DOI:"${doi.replace(/"/g, "")}"`);
+    if (e && sameTitle(e.title, p.title)) {
+      p.pdf_url ??= e.pdf_url;
+      p.abstract ??= e.abstract;
+      p.pmid = e.pmid;
+      p.pmcid = e.pmcid;
+    }
+  }
+  return p;
+}
+
 // Resolve an identifier to one verified paper, or search for candidates.
 export async function resolvePaper(input: string): Promise<PaperMeta[]> {
   const id = parseIdentifier(input);
@@ -332,32 +546,22 @@ export async function resolvePaper(input: string): Promise<PaperMeta[]> {
     const p = await arxivById(id.id);
     return p ? [p] : [];
   }
-  if (id.kind === "doi") {
-    const p = (await crossrefByDoi(id.doi)) ?? null;
-    if (!p) {
-      const w = await getJson<OAWork>(oaUrl(`works/doi:${id.doi}`));
-      return w?.display_name ? [fromOpenAlex(w)] : [];
-    }
-    // Open-access PDF and a missing abstract: Semantic Scholar, else a title-verified OpenAlex record.
-    const sp = await s2<S2Paper>(`paper/DOI:${encodeURIComponent(id.doi)}?fields=${S2_FIELDS}`);
-    if (sp?.title && sameTitle(sp.title, p.title)) {
-      const m = fromS2(sp);
-      p.pdf_url = m.pdf_url;
-      p.abstract ??= m.abstract;
-      p.arxiv_id = m.arxiv_id;
-      p.cited_by = m.cited_by;
-      if (p.arxiv_id && !p.pdf_url) p.pdf_url = `https://arxiv.org/pdf/${p.arxiv_id}`;
-      return [p];
-    }
-    const w = await openAlexWorkFor(p);
-    if (w) {
-      const oa = fromOpenAlex(w);
-      p.pdf_url = oa.pdf_url;
-      p.abstract ??= oa.abstract;
-      p.arxiv_id = oa.arxiv_id;
-      p.cited_by = oa.cited_by;
-    }
+  if (id.kind === "pmid" || id.kind === "pmcid" || id.kind === "epmc") {
+    const query = id.kind === "pmid" ? `EXT_ID:${id.id} AND SRC:MED` : id.kind === "pmcid" ? `PMCID:${id.id}` : `EXT_ID:${id.id} AND SRC:${id.source}`;
+    const p = await europePmc(query);
+    if (!p) return [];
+    // Not in PubMed Central's open collection: the DOI may still have an open copy.
+    if (!p.pdf_url && p.doi) p.pdf_url = (await byDoi(p.doi))?.pdf_url ?? null;
     return [p];
+  }
+  if (id.kind === "chemrxiv") {
+    const item = await getJson<{ doi?: string; asset?: { original?: { url?: string } } }>(`https://chemrxiv.org/engage/chemrxiv/public-api/v1/items/${id.item}`);
+    const p = item?.doi ? await byDoi(item.doi, item.asset?.original?.url) : null;
+    return p ? [p] : [];
+  }
+  if (id.kind === "doi") {
+    const p = await byDoi(id.doi, id.pdf);
+    return p ? [p] : [];
   }
   if (id.kind === "pdf") {
     const name = decodeURIComponent(new URL(id.url).pathname.split("/").pop() ?? "paper.pdf").replace(/\.pdf$/i, "");
@@ -594,6 +798,7 @@ export function forModel(p: PaperMeta) {
     citations: p.cited_by ?? undefined,
     arxiv: p.arxiv_id ?? undefined,
     doi: p.doi ?? undefined,
+    pmid: p.pmid ?? undefined,
     url: p.url,
     abstract: p.abstract ? p.abstract.slice(0, 500) + (p.abstract.length > 500 ? "…" : "") : undefined,
   };

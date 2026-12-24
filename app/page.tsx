@@ -4,9 +4,11 @@ import { Suspense, type ReactNode } from "react";
 import { AccountDeletedNotice } from "@/components/landing/AccountDeletedNotice";
 import { DemoVideo } from "@/components/landing/DemoVideo";
 import { LandingMotion, Words } from "@/components/landing/LandingMotion";
-import { ExamMock, PaperMock, PlanMock, WorkspaceMock } from "@/components/landing/Mocks";
+import { ExamMock, FieldPicker, PaperMock, PlanMock, WorkspaceMock } from "@/components/landing/Mocks";
 import { buttonClass, ghostButtonClass, Eyebrow } from "@/components/ui";
+import { billingReady } from "@/lib/billing/config";
 import { getUser } from "@/lib/dal";
+import { PRICES } from "@/lib/plans";
 import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
 import { SITE } from "@/lib/site";
 import { siteStats } from "@/lib/site-stats";
@@ -14,8 +16,11 @@ import { siteStats } from "@/lib/site-stats";
 export const metadata: Metadata = {
   title: "Confu — understand it deeply, not just skim it",
   description:
-    "An AI tutor that works from your own material. Study toward a goal, prepare for exams with practice questions from your notes, or dissect research papers with live citation & equation peek and Paper X-Ray.",
+    "An AI tutor for every major that works from your own PDFs. Study toward a goal, revise with cram sheets and image occlusion, or read papers, cases and trials with live peeks. Free, with AI that can run in your browser.",
 };
+
+// Prices show only where Pro can really be bought (Dodo Payments is set up).
+const PRO_ON_SALE = billingReady();
 
 const MODES = [
   {
@@ -28,15 +33,15 @@ const MODES = [
   {
     tag: "Exam prep",
     title: "Master your own notes & past papers",
-    body: "Every uni and professor tests differently. Drop your own slides, notes, and past papers to build active-recall cram sheets, mask highlights right on the PDF, and study with a TA grounded in your syllabus.",
-    points: ["Cram sheets with KaTeX formulas & tap-to-reveal recall blur", "Zero-AI PDF Recall Mask: turn your highlights into occlusion cards", "Oral checks, exam-ready breakdowns & pitfall spotting"],
+    body: "Every uni and professor tests differently. Drop in your slides, notes and past papers. Confu builds a cram sheet from them, covers your highlights and diagram labels right on the page, and teaches from your syllabus.",
+    points: ["Cram sheets: the rules, pathways, formulas and mix-ups to know", "Image occlusion on the PDF: cover any label, step through, export to Anki", "Oral checks and exam-ready answers"],
     mock: <ExamMock />,
   },
   {
     tag: "Papers",
     title: "Read research without losing your place",
-    body: "Add papers by arXiv ID, DOI, title, or PDF. Hover citations, figures, and equations to peek and pin them floating as you read, decode dense notation, and debate a sharp Reviewer #2 co-reader.",
-    points: ["Live inline peek & sticky pins for figures, equations & refs", "Instant Paper X-Ray brief & mathematical notation decoder", "Literature citation map, side-by-side compare & BibTeX"],
+    body: "Add papers by DOI, PMID, arXiv, bioRxiv, SSRN, title or PDF. Hover a citation, figure, footnote or statute to peek at it without losing your place, then question the paper the way your field would.",
+    points: ["Live peeks and pins for figures, equations, notes and cases", "A one-page brief shaped by your field: PICO, IRAC, identification or proof", "Citation map, side-by-side compare, and references in 8 styles"],
     mock: <PaperMock />,
   },
 ];
@@ -62,8 +67,21 @@ const FEATURES: { title: string; body: string; icon: ReactNode }[] = [
     body: "It tracks what you understand and where you struggle, so it builds on that instead of repeating itself.",
     icon: <path d="M12 3a7 7 0 0 0-4 12.7V19h8v-3.3A7 7 0 0 0 12 3ZM9 22h6" />,
   },
-
-
+  {
+    title: "Cover it and recall it",
+    body: "Draw boxes over an anatomy label, a reaction step or a map, then press Space to go through them one by one. No AI needed.",
+    icon: <path d="M3 5h18v14H3zM7 9h5v3H7zM14 13h4v3h-4z" />,
+  },
+  {
+    title: "Runs without an API key",
+    body: "Download a small open model once and it teaches inside your browser, on your own graphics card. Nothing you ask leaves the device.",
+    icon: <path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" />,
+  },
+  {
+    title: "Cram sheets",
+    body: "Your notes, boiled down to the topics, cards and common mix-ups that matter for the exam, each with its page.",
+    icon: <path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6" />,
+  },
   {
     title: "Bring anything",
     body: "PDFs and slides, web pages printed to PDF, YouTube lectures, Google Drive and Zotero all become study material.",
@@ -74,7 +92,6 @@ const FEATURES: { title: string; body: string; icon: ReactNode }[] = [
     body: "Finished topics and the passages you asked about come back as quick questions, just before they'd fade.",
     icon: <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2" />,
   },
-
 ];
 
 const FAQ: { q: string; a: ReactNode }[] = [
@@ -82,8 +99,9 @@ const FAQ: { q: string; a: ReactNode }[] = [
     q: "Is Confu free?",
     a: (
       <>
-        Yes, and it&apos;s open source. There&apos;s no paid plan. The tutor runs on an AI you bring: a free Groq API key, or Claude,
-        ChatGPT, Gemini or Grok if you&apos;re already signed in to one on your computer. The code is on{" "}
+        Yes. Every feature is free on an AI you bring: one that runs inside your browser with no key, Ollama, a free Groq key, or Claude,
+        ChatGPT, Gemini or Grok if you&apos;re already signed in on your computer. Hosted Pro is optional. It pays for the AI, so
+        there&apos;s nothing to set up. Confu is open source too, on{" "}
         <a href={SITE.repo} className="underline underline-offset-4">
           GitHub
         </a>
@@ -92,8 +110,16 @@ const FAQ: { q: string; a: ReactNode }[] = [
     ),
   },
   {
-    q: "How do I bring my own AI?",
-    a: "Either add a Groq key in Settings (it takes a minute at console.groq.com, and Groq has a free tier), or pick Claude, ChatGPT, Gemini or Grok from Tutors in a session. Confu asks once, then finds the one signed in on your computer by itself.",
+    q: "How does the free AI in my browser work?",
+    a: "Pick Free Local AI in a session and Confu downloads a small open model once. After that it runs on your own graphics card through WebGPU: no key, no account with an AI company, and your questions stay on your device. It needs a recent browser and a fairly modern computer, and it isn't as strong as a large hosted model.",
+  },
+  {
+    q: "What else can I run it on?",
+    a: "Ollama, or Claude, ChatGPT, Gemini or Grok if you're signed in to one on your computer: pick it from Tutors in a session. Or add a Groq key in Settings, which takes a minute at console.groq.com and has a free tier.",
+  },
+  {
+    q: "Does it work for my subject?",
+    a: "Yes. Confu notices the field from what you upload and changes how it reads: PICO and bias for trials, issue and holding for cases, identification for economics, argument and evidence for the humanities, derivations for engineering and maths. If it guesses wrong, change the field yourself.",
   },
   {
     q: "What happens to my API key?",
@@ -140,7 +166,7 @@ export default function Home() {
         <div className="relative mx-auto grid max-w-6xl items-center gap-14 px-6 pt-16 pb-24 lg:grid-cols-[1fr_1.15fr] lg:pt-24 lg:pb-32">
           <div data-parallax="copy">
             <Eyebrow data-hero="eyebrow">
-              For students, exam-takers and researchers
+              For every major, from anatomy to case law
             </Eyebrow>
             <h1 className="mt-4 font-serif text-5xl leading-[1.04] tracking-tight sm:text-6xl">
               <Words text="Understand it deeply," />{" "}
@@ -160,11 +186,12 @@ export default function Home() {
               </Suspense>
             </div>
             <p data-hero="note" className="mt-6 font-mono text-xs text-muted">
-              Free and open source · Bring your own AI · Works with any PDF
+              Free and open source · AI in your browser, no API key · Works with any PDF
             </p>
           </div>
           <div data-parallax="mock" className="lg:pl-4">
             <div data-hero="mock">
+              <FieldPicker className="mb-4" />
               <WorkspaceMock />
             </div>
           </div>
@@ -206,7 +233,10 @@ export default function Home() {
             <h2 data-split className="mt-2 font-serif text-4xl leading-tight tracking-tight sm:text-5xl">One tutor, shaped to what you&apos;re doing.</h2>
             <p data-reveal className="mt-4 text-lg leading-relaxed text-muted">Every session starts by asking what you&apos;re there for, and changes how it helps.</p>
           </div>
-          <div data-reveal-group className="mt-14 grid gap-6 lg:grid-cols-3">
+          <div data-reveal>
+            <FieldPicker className="mt-8" />
+          </div>
+          <div data-reveal-group className="mt-8 grid gap-6 lg:grid-cols-3">
             {MODES.map((m) => (
               <article
                 key={m.tag}
@@ -263,28 +293,34 @@ export default function Home() {
             <Eyebrow data-reveal>
               Free and open source
             </Eyebrow>
-            <h2 data-split className="mt-2 font-serif text-4xl leading-tight tracking-tight sm:text-5xl">No plans. No paywall. Your AI.</h2>
+            <h2 data-split className="mt-2 font-serif text-4xl leading-tight tracking-tight sm:text-5xl">Free with your AI. Pro with ours.</h2>
             <p data-reveal className="mt-4 text-lg leading-relaxed text-muted">
-              Every feature is free for everyone. Confu doesn&apos;t sell AI; it teaches with the one you already have.
+              Every feature is in the free plan. Pro only changes whose AI does the work, for when you&apos;d rather not set one up.
             </p>
           </div>
           <div data-reveal-group className="mt-14 grid gap-6 md:grid-cols-3">
             {[
               {
-                title: "A free Groq key",
-                body: "Make one at console.groq.com in a minute and add it in Settings. It's encrypted, and used only for your requests.",
+                title: "In your browser",
+                price: "Free",
+                body: "Download a small open model once and it runs on your own graphics card. No API key, and nothing you ask leaves your device.",
               },
               {
-                title: "The AI on your computer",
-                body: "Signed in to Claude, ChatGPT, Gemini or Grok? Confu asks once, then finds it by itself each time a session opens.",
+                title: "The AI you already have",
+                price: "Free",
+                body: "Ollama on your computer, a free Groq key, or the Claude, ChatGPT, Gemini or Grok you're signed in to.",
               },
               {
-                title: "Read it, run it, change it",
-                body: "The code is on GitHub. Host your own copy, check what it does with your notes, or send a fix.",
+                title: "Hosted Pro",
+                price: PRO_ON_SALE ? `${PRICES.pro.usd} or ${PRICES.pro.inr} a month` : "Coming soon",
+                body: PRO_ON_SALE
+                  ? `A fast tutor that works the moment you sign in, on our keys. Only need it for exams? A 14-day Exam Pass is ${PRICES.pass.usd} or ${PRICES.pass.inr}, once.`
+                  : "A fast tutor that works the moment you sign in, on our keys, with nothing to set up.",
               },
             ].map((c) => (
               <article key={c.title} data-reveal-item className="flex flex-col rounded-2xl border border-ink bg-panel p-7">
-                <h3 className="font-serif text-2xl">{c.title}</h3>
+                <p className="font-mono text-xs text-muted">{c.price}</p>
+                <h3 className="mt-2 font-serif text-2xl">{c.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted">{c.body}</p>
               </article>
             ))}
@@ -345,7 +381,7 @@ export default function Home() {
             <h2 data-split className="max-w-2xl font-serif text-4xl leading-tight tracking-tight sm:text-5xl">
               Your notes already have the answers. <span className="text-brand">Learn them properly.</span>
             </h2>
-            <p data-reveal className="mt-4 text-on-ink/60">Free for everyone. Bring a file, a paper ID, or an exam date.</p>
+            <p data-reveal className="mt-4 text-on-ink/60">Free to start. Bring a file, a paper, or an exam date.</p>
           </div>
           <div data-reveal>
             <Suspense fallback={<div className="h-12 w-44" />}>
@@ -373,9 +409,9 @@ async function HeroActions() {
           <Link data-magnetic href="/signup" className={`${buttonClass} px-6 py-3 text-base`}>
             Start learning, free
           </Link>
-          <a href="#demo" className={`${ghostButtonClass} px-6 py-3 text-base`}>
-            Watch the 20-second demo
-          </a>
+          <Link href="/demo" className={`${ghostButtonClass} px-6 py-3 text-base`}>
+            Try it without an account
+          </Link>
         </>
       )}
     </div>

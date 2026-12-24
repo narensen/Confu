@@ -2,7 +2,9 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS, modelBudget, parseJsonObject, type Groq } from "@/lib/groq";
+import { detectDiscipline, isLens } from "@/lib/discipline";
 import type { PaperXRay } from "@/lib/paper";
+import { XRAY_PROMPT } from "@/lib/tutor/lens";
 import type { OutlineItem } from "@/lib/types";
 
 const clipped = (max: number) =>
@@ -75,8 +77,8 @@ function samplePageNumbers(pageCount: number, outline: OutlineItem[]): number[] 
   return [...picked].sort((a, b) => a - b);
 }
 
-// Generate a crisp, page-grounded Paper X-Ray: core bet TL;DR, semantic
-// reading map, mathematical notation glossary, and skeptical peer-review probes.
+// Generate a crisp, page-grounded Paper X-Ray: a TL;DR, a reading map, a
+// glossary and skeptical questions, in the terms of the paper's field (lens).
 export async function generatePaperXRay(supabase: SupabaseClient, groq: Groq, documentId: string): Promise<PaperXRay> {
   const { data: doc } = await supabase
     .from("documents")
@@ -114,7 +116,10 @@ export async function generatePaperXRay(supabase: SupabaseClient, groq: Groq, do
   const meta = (doc.meta ?? {}) as Record<string, unknown>;
   const abstract = typeof meta.abstract === "string" ? meta.abstract.slice(0, 2000) : "";
 
-  const prompt = `You are an elite research scientist creating a razor-sharp X-Ray brief for the paper "${doc.title}" (${pageCount} pages).
+  const lens = isLens(meta.lens) ? meta.lens : detectDiscipline(String(doc.title), `${abstract}\n${excerpts}`, meta);
+  const ask = XRAY_PROMPT[lens];
+
+  const prompt = `You are ${ask.reader} creating a razor-sharp X-Ray brief for the paper "${doc.title}" (${pageCount} pages).
 Your goal is to help a researcher understand this paper deeply and fast without fluff. Ground every single claim, symbol and page number ONLY in the provided pages. Never invent numbers, symbols or page numbers.
 
 ${headings ? `PDF OUTLINE:\n${headings}\n\n` : ""}${abstract ? `ABSTRACT:\n${abstract}\n\n` : ""}PAPER PAGES:
@@ -122,26 +127,27 @@ ${excerpts || "(Abstract only.)"}
 
 Return ONLY a JSON object with this exact shape:
 {
-  "tldr": "2 crisp sentences: what the paper bets on (the core trick) and its headline result with real numbers if present.",
-  "problem": "1 concrete sentence on the bottleneck or gap this paper solves.",
-  "method": "1–2 concrete sentences on the core mechanism or algorithm — how it actually works, not vague buzzwords.",
-  "evidence": "1–2 concrete sentences on the key experiments, benchmarks or proofs and the headline numbers.",
+  "tldr": "${ask.tldr}",
+  "problem": "${ask.problem}",
+  "method": "${ask.method}",
+  "evidence": "${ask.evidence}",
   "sections": [
     { "title": "short readable section name", "page": 1, "takeaway": "1 crisp sentence on what this section actually establishes", "role": "problem" | "method" | "results" | "discussion" | "other" }
   ],
   "notation": [
-    { "symbol": "LaTeX symbol WITHOUT $ delimiters, e.g. \\\\pi_\\\\theta or \\\\hat{A}_i or d_k", "meaning": "concise plain-English definition (under 18 words)", "page": 3 }
+    { ${ask.notation}, "page": 3 }
   ],
   "questions": [
-    { "title": "short sharp reviewer concern (3–7 words)", "detail": "1–2 specific sentences questioning an assumption, baseline, scaling cost, ablation or generalization limit in THIS paper", "page": 5 }
+    { "title": "short sharp concern (3–7 words)", "detail": "${ask.questions}", "page": 5 }
   ]
 }
 
 Rules:
-- "sections": 4–8 entries tracing the paper's spine from problem to method to results to limits. Page numbers MUST be between 1 and ${pageCount}. Skip References.
-- "notation": 5–14 of the paper's most important mathematical symbols, variables, loss terms, or acronyms (if the paper has math; omit trivial symbols like i, n, x unless central). Keep "symbol" valid LaTeX without $ signs. Page is the page where it first appears or is defined (or null if abstract-only).
-- "questions": 3–4 sharp Reviewer #2 questions specific to THIS paper — things a sharp researcher should scrutinise while reading.
-- Plain, crisp scientific prose. No filler, no hype ("groundbreaking", "revolutionary").`;
+- "sections": 4–8 entries tracing the text's spine in order. Roles: ${ask.roles}. Page numbers MUST be between 1 and ${pageCount}. Skip References.
+- "notation": ${ask.notationRule} Page is where it first appears or is defined (or null if abstract-only).
+- "questions": ${ask.questionsRule}
+- If something asked for isn't in these pages, say so in that field rather than guessing.
+- Plain, crisp prose. No filler, no hype ("groundbreaking", "revolutionary").`;
 
   const res = await groq.chat.completions.create({
     model: MODELS.chat,
@@ -172,13 +178,16 @@ Rules:
     questions: parsed.questions
       .filter((q) => q.title.trim() && q.detail.trim())
       .map((q) => ({ title: q.title.trim(), detail: q.detail.trim(), page: clampPage(q.page) })),
+    lens,
     generated_at: new Date().toISOString(),
   };
 
-  // Cache on the document so reopening the paper is instant.
+  // Cache on the document so reopening the paper is instant. Read the record
+  // again first: the lens (or a cram sheet) may have been saved meanwhile.
+  const { data: now } = await supabase.from("documents").select("meta").eq("id", documentId).maybeSingle();
   await supabase
     .from("documents")
-    .update({ meta: { ...meta, xray } })
+    .update({ meta: { ...((now?.meta as Record<string, unknown> | null) ?? meta), xray } })
     .eq("id", documentId);
 
   return xray;

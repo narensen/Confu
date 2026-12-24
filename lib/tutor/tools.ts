@@ -26,10 +26,10 @@ export const PAPER_TOOLS = [
     type: "function" as const,
     function: {
       name: "get_paper",
-      description: "Look up one paper's metadata and abstract by arXiv ID, DOI, URL or exact title.",
+      description: "Look up one paper's metadata and abstract by DOI, PMID, PMC ID, arXiv ID, URL or exact title.",
       parameters: {
         type: "object",
-        properties: { id: { type: "string", description: "arXiv ID (e.g. 2402.03300), DOI, URL or title" } },
+        properties: { id: { type: "string", description: "DOI, PMID (e.g. PMID:32678530), PMC ID, arXiv ID (e.g. 2402.03300), URL or title" } },
         required: ["id"],
       },
     },
@@ -43,7 +43,7 @@ export const PAPER_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          paper: { type: "string", description: "arXiv ID, DOI or title of the cited paper" },
+          paper: { type: "string", description: "DOI, PMID, arXiv ID or title of the cited paper" },
           topic: { type: "string", description: "Optional keywords to filter the citing papers" },
           limit: { type: "integer", minimum: 1, maximum: 8 },
         },

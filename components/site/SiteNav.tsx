@@ -9,6 +9,7 @@ import { MobileMenu } from "./MobileMenu";
 // The one top bar for every public page, the landing page included: logo,
 // a few links (in a menu on a phone), and sign-in or "Home".
 export const SITE_LINKS = [
+  { href: "/demo", label: "Demo" },
   { href: "/templates", label: "Templates" },
   { href: "/packs", label: "Study packs" },
   { href: "/roadmaps", label: "Roadmaps" },

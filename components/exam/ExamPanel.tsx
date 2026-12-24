@@ -4,6 +4,7 @@ import katex from "katex";
 import { useEffect, useMemo, useState } from "react";
 import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
+import { docLens, isLens, LENS, LENSES, type Lens } from "@/lib/discipline";
 import {
   countdownLabel,
   daysUntil,
@@ -23,6 +24,7 @@ type Props = {
   examDate: string | null;
   onExamDate: (date: string | null) => void;
   onExamSheetSaved: (docId: string, sheet: ExamSheet) => void;
+  onLens: (docId: string, lens: Lens) => void;
   onSelectDoc: (docId: string) => void;
   onJump: (page: number, docId?: string | null) => void;
   onSend: (req: SendRequest) => void;
@@ -34,7 +36,8 @@ type InnerTab = "topics" | "formulas" | "checklist";
 
 type FlipCard = {
   id: string;
-  kind: "Formula" | "Pitfall";
+  kind: "card" | "trap";
+  badge: string; // "Formula", "Rule", "Pitfall"…
   front: string;
   latex?: string | null;
   back: string;
@@ -83,6 +86,9 @@ function saveConfidence(sessionId: string, map: Record<string, TopicConfidence>)
   } catch {}
 }
 
+// A sheet keeps the headings of the lens that wrote it; older ones are STEM.
+const cramOf = (sheet: ExamSheet) => LENS[sheet.lens ?? "stem"].cram;
+
 function topicKey(docId: string, title: string) {
   return `${docId}:${title.toLowerCase()}`;
 }
@@ -98,7 +104,7 @@ function sheetsToMarkdown(items: { doc: SessionDoc; sheet: ExamSheet }[]): strin
       out.push("");
     }
     if (sheet.formulas.length) {
-      out.push("## Formulas, Theorems & Definitions", "");
+      out.push(`## ${cramOf(sheet).cards}`, "");
       for (const f of sheet.formulas) {
         const math = f.latex ? ` — $${f.latex}$` : "";
         const pg = f.page ? ` (p. ${f.page})` : "";
@@ -107,7 +113,7 @@ function sheetsToMarkdown(items: { doc: SessionDoc; sheet: ExamSheet }[]): strin
       out.push("");
     }
     if (sheet.traps.length) {
-      out.push("## Pitfalls & Edge Cases", "");
+      out.push(`## ${cramOf(sheet).traps}`, "");
       for (const tr of sheet.traps) {
         const pg = tr.page ? ` (p. ${tr.page})` : "";
         out.push(`- **${tr.title}**${pg}: ${tr.detail} *Check:* ${tr.fix}`);
@@ -118,7 +124,7 @@ function sheetsToMarkdown(items: { doc: SessionDoc; sheet: ExamSheet }[]): strin
   return out.join("\n");
 }
 
-// Opens a crisp, 2-column printable Crib Sheet (with KaTeX math) ready to print
+// Opens a crisp, 2-column printable Crib Sheet (with typeset math) ready to print
 // or Save as PDF for open-book / 1-page cheat-sheet exams.
 function printCribSheet(items: { doc: SessionDoc; sheet: ExamSheet }[]) {
   const win = window.open("", "_blank");
@@ -134,7 +140,7 @@ function printCribSheet(items: { doc: SessionDoc; sheet: ExamSheet }[]) {
             .join("")}</ul>`
         : "";
       const formulasHtml = sheet.formulas.length
-        ? `<h3>Formulas &amp; Definitions</h3><ul>${sheet.formulas
+        ? `<h3>${escapeHtml(cramOf(sheet).cards)}</h3><ul>${sheet.formulas
             .map(
               (f) =>
                 `<li><b>${escapeHtml(f.term)}</b>${f.page ? ` <span class="pg">p.${f.page}</span>` : ""}${
@@ -144,7 +150,7 @@ function printCribSheet(items: { doc: SessionDoc; sheet: ExamSheet }[]) {
             .join("")}</ul>`
         : "";
       const trapsHtml = sheet.traps.length
-        ? `<h3>Pitfalls</h3><ul>${sheet.traps
+        ? `<h3>${escapeHtml(cramOf(sheet).traps)}</h3><ul>${sheet.traps
             .map(
               (tr) =>
                 `<li><b>${escapeHtml(tr.title)}</b>${tr.page ? ` <span class="pg">p.${tr.page}</span>` : ""}: ${escapeHtml(tr.detail)}${
@@ -210,7 +216,7 @@ ${katexLinks}
 
 // Lightweight, universal Exam Cram Sheet panel (zero generic MCQ drill bloat):
 // - Cram Sheet: page-linked concept map, pitfalls & per-topic mastery tracking
-// - Formulas: cross-course KaTeX bank with Active Recall Blur + Rapid Flip deck
+// - Cards: the lens's formulas, pathways, rules, models or key terms, with Active Recall Blur + Rapid Flip deck
 // - Checklist: course-wide mastery coverage, batch Cram Sheet builder & printable 2-col crib sheet
 export function ExamPanel({
   sessionId,
@@ -219,6 +225,7 @@ export function ExamPanel({
   examDate,
   onExamDate,
   onExamSheetSaved,
+  onLens,
   onSelectDoc,
   onJump,
   onSend,
@@ -244,6 +251,8 @@ export function ExamPanel({
 
   const doc = docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null;
   const sheet = doc?.meta.exam_sheet ?? null;
+  const lens = doc ? docLens(doc) : "stem";
+  const cram = sheet ? cramOf(sheet) : LENS[lens].cram;
 
   const docsWithSheets = useMemo(
     () =>
@@ -291,7 +300,8 @@ export function ExamPanel({
         const f = s.formulas[i];
         cards.push({
           id: `${d.id}:f:${i}`,
-          kind: "Formula",
+          kind: "card",
+          badge: cramOf(s).card,
           front: f.term,
           latex: f.latex,
           back: f.answer,
@@ -304,7 +314,8 @@ export function ExamPanel({
         const tr = s.traps[i];
         cards.push({
           id: `${d.id}:t:${i}`,
-          kind: "Pitfall",
+          kind: "trap",
+          badge: "Pitfall",
           front: tr.title,
           back: tr.fix ? `${tr.detail} — Check: ${tr.fix}` : tr.detail,
           docId: d.id,
@@ -461,7 +472,7 @@ export function ExamPanel({
           {(
             [
               ["topics", "Cram Sheet", null],
-              ["formulas", "Formulas", (formulaScope === "all" ? totalFormulasCount : sheet?.formulas.length ?? 0) || null],
+              ["formulas", "Recall cards", (formulaScope === "all" ? totalFormulasCount : sheet?.formulas.length ?? 0) || null],
               ["checklist", "Checklist", allTopics.length ? `${solidCount}/${allTopics.length}` : null],
             ] as const
           ).map(([id, label, count]) => {
@@ -525,7 +536,7 @@ export function ExamPanel({
                     type="button"
                     onClick={() => printCribSheet(docsWithSheets)}
                     className={`${ghostButtonClass} py-1.5 text-xs`}
-                    title="Open a clean 2-column printable crib sheet with KaTeX math"
+                    title="Open a clean 2-column printable crib sheet"
                   >
                     Print / PDF sheet
                   </button>
@@ -540,7 +551,7 @@ export function ExamPanel({
                     href={`/api/export/session?id=${sessionId}&format=anki`}
                     download
                     onClick={() => track("export.anki")}
-                    title="Export all Cram Sheet formulas & pitfalls with native MathJax to Anki (File → Import)"
+                    title="Every recall card and pitfall, plus cloze cards from your highlights, for Anki (File → Import)"
                     className={`${ghostButtonClass} py-1.5 text-xs`}
                   >
                     Anki (.txt)
@@ -718,7 +729,7 @@ export function ExamPanel({
                 <button
                   type="button"
                   onClick={() => setRapidFlip(true)}
-                  title="Flash-flip through your formulas & pitfalls with Space / 1 / 2"
+                  title="Flip through your cards and pitfalls with Space / 1 / 2"
                   className="rounded-lg border border-ink bg-ink px-2.5 py-1 font-medium text-on-ink transition hover:opacity-85"
                 >
                   Rapid Flip ({flipDeck.length})
@@ -726,19 +737,20 @@ export function ExamPanel({
               )}
             </div>
 
+            {formulaScope === "doc" && <Eyebrow>{cram.cards}</Eyebrow>}
             {scopedFormulas.length > 4 && (
               <input
                 value={formulaQuery}
                 onChange={(e) => setFormulaQuery(e.target.value)}
-                placeholder={formulaScope === "all" ? "Search formulas & definitions across all files…" : "Filter formulas, theorems, definitions…"}
-                aria-label="Filter formulas and definitions"
+                placeholder={formulaScope === "all" ? "Search cards across all files…" : `Filter ${cram.cardsHint}…`}
+                aria-label="Filter recall cards"
                 className={`${inputClass} py-1.5 text-xs`}
               />
             )}
 
             {filteredFormulas.length === 0 ? (
               <p className="text-xs text-muted">
-                {scopedFormulas.length ? "No matching entries." : "No key formulas or definitions extracted yet."}
+                {scopedFormulas.length ? "No matching entries." : `No ${cram.cardsHint} found yet.`}
               </p>
             ) : (
               <ul className="space-y-2">
@@ -799,9 +811,12 @@ export function ExamPanel({
             <section className="animate-enter rounded-xl border border-ink bg-paper p-4">
               <p className="font-serif text-lg leading-snug">Instant Cram Sheet</p>
               <p className="mt-1 text-xs leading-relaxed text-muted">
-                Distils <b className="text-ink">{doc.title}</b> into a page-linked concept map, KaTeX formulas &amp; definitions (with active-recall blur + Rapid Flip), and pitfalls — using your course&apos;s exact notation. Cached on this file.
+                Distils <b className="text-ink">{doc.title}</b> into a page-linked concept map, recall cards for {LENS[lens].cram.cardsHint}, and the mix-ups that cost marks, in your course&apos;s own terms. Kept with this file.
               </p>
               {error && <p className="mt-2.5 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</p>}
+              <div className="mt-3">
+                <LensSelect lens={lens} onPick={(next) => onLens(doc.id, next)} />
+              </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -829,10 +844,10 @@ export function ExamPanel({
             <section className="space-y-2 rounded-xl border border-dashed border-ink/35 bg-panel p-4 text-xs leading-relaxed text-muted">
               <p className="font-medium text-ink">Zero-AI tools right on the PDF</p>
               <p>
-                <b className="text-ink">Recall Mask (m):</b> highlight formulas or click <b className="text-ink">+ Draw box</b> over past-paper answers/diagram labels to turn them into hover-to-reveal occlusion cards.
+                <b className="text-ink">Recall Mask (m):</b> highlight key lines, or draw boxes over the labels on a diagram, pathway, circuit or map. <b className="text-ink">Space</b> steps through them one by one.
               </p>
               <p>
-                <b className="text-ink">Pin across tabs (c):</b> capture any formula table and click <b className="text-ink">Pin</b> — it stays floating even when you switch tabs to a past exam paper.
+                <b className="text-ink">Pin across tabs (c):</b> capture any table or figure and click <b className="text-ink">Pin</b>. It stays floating even when you switch tabs to a past exam paper.
               </p>
             </section>
 
@@ -862,7 +877,7 @@ export function ExamPanel({
             </section>
           </div>
         ) : (
-          /* Cram Sheet (Topics + Pitfalls) tab */
+          /* Cram Sheet (topics + pitfalls) tab */
           <div className="animate-enter space-y-5 px-5 py-4">
             <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-ink/25 bg-paper p-2 text-xs">
               <button
@@ -883,7 +898,7 @@ export function ExamPanel({
               <button
                 type="button"
                 onClick={() => printCribSheet([{ doc, sheet }])}
-                title="Open a 2-column printable crib sheet with KaTeX math"
+                title="Open a 2-column printable crib sheet"
                 className="rounded-md px-2 py-1 text-muted hover:bg-panel hover:text-ink"
               >
                 Print
@@ -900,6 +915,16 @@ export function ExamPanel({
                 {loading ? "…" : "Refresh"}
               </button>
             </div>
+
+            {(sheet.lens ?? "stem") !== lens && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-ink/40 px-3 py-2 text-xs">
+                <span className="text-muted">Written as {LENS[sheet.lens ?? "stem"].name}.</span>
+                <button type="button" disabled={loading || busy} onClick={() => void buildCurrent(true)} className="shrink-0 font-medium underline underline-offset-4 hover:opacity-70 disabled:opacity-40">
+                  {loading ? "Rewriting…" : `Rewrite for ${LENS[lens].name}`}
+                </button>
+              </div>
+            )}
+            <LensSelect lens={lens} onPick={(next) => onLens(doc.id, next)} />
 
             {error && <p className="rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</p>}
 
@@ -990,7 +1015,7 @@ export function ExamPanel({
 
             {sheet.traps.length > 0 && (
               <section>
-                <Eyebrow>Pitfalls &amp; edge cases</Eyebrow>
+                <Eyebrow>{cram.traps}</Eyebrow>
                 <ul className="mt-2 space-y-2">
                   {sheet.traps.map((tr, i) => {
                     const key = `${doc.id}:t:${i}`;
@@ -1129,7 +1154,7 @@ function RapidFlipDeck({
           All {cards.length} locked in.
         </p>
         <p className="animate-pop text-xs text-muted" style={{ animationDelay: "80ms" }}>
-          Every formula, definition, and pitfall in this deck cleared.
+          Every card and pitfall in this deck cleared.
         </p>
         <div className="animate-pop flex justify-center gap-2 pt-2" style={{ animationDelay: "110ms" }}>
           <button
@@ -1173,8 +1198,8 @@ function RapidFlipDeck({
         }`}
       >
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span className={`rounded px-1.5 py-px font-mono text-[10px] font-medium uppercase ${current.kind === "Formula" ? "bg-ink text-on-ink" : "bg-brand text-ink"}`}>
-            {current.kind}
+          <span className={`rounded px-1.5 py-px font-mono text-[10px] font-medium uppercase ${current.kind === "card" ? "bg-ink text-on-ink" : "bg-brand text-ink"}`}>
+            {current.badge}
           </span>
           {current.page && (
             <button
@@ -1241,5 +1266,25 @@ function RapidFlipDeck({
 
       <p className="font-mono text-[10px] text-muted">Space flip · 1 repeat soon · 2 got it · Esc exit</p>
     </div>
+  );
+}
+
+// Which field's cards to make. Detected on its own; a choice is kept with the file.
+function LensSelect({ lens, onPick }: { lens: Lens; onPick: (lens: Lens) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-xs text-muted">
+      Field
+      <select
+        value={lens}
+        onChange={(e) => isLens(e.target.value) && onPick(e.target.value)}
+        className="h-7 min-w-0 cursor-pointer rounded-md border border-ink/25 bg-panel px-1.5 text-xs font-medium text-ink outline-none transition hover:border-ink focus-visible:border-ink"
+      >
+        {LENSES.map((l) => (
+          <option key={l} value={l}>
+            {LENS[l].name}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

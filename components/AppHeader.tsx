@@ -7,7 +7,7 @@ import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { PrimaryNav, SessionNav } from "@/components/PrimaryNav";
 import { RoomStatus } from "@/components/rooms/RoomStatus";
 import { getKeyInfo } from "@/lib/groq-keys";
-import { isOwner } from "@/lib/plans";
+import { isHosted, isOwner } from "@/lib/plans";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentRole, getFirstTime, getUser } from "@/lib/dal";
 
@@ -27,7 +27,7 @@ async function UserMenu({ workspace }: { workspace: boolean }) {
   return (
     <div className="animate-fade flex shrink-0 items-center gap-1.5">
       {/* No button: opens by itself for new accounts, or from Settings. */}
-      <Guide userId={user.id} firstTime={firstTime} needsKey={!isOwner(role) && !key} />
+      <Guide userId={user.id} firstTime={firstTime} needsKey={!isHosted(role) && !key} />
       {/* Go to… (Ctrl/Cmd+K): sessions, places and, in a session, its tools. */}
       <CommandPalette />
       {workspace ? <SessionNav /> : <PaletteButton />}

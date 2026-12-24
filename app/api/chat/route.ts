@@ -13,6 +13,7 @@ import type { PageRef } from "@/lib/tutor/context";
 import { buildPaperInstruction, buildPaperSystemPrompt } from "@/lib/tutor/paper-prompts";
 import { buildExamInstruction, buildExamSystemPrompt } from "@/lib/tutor/exam-prompts";
 import { daysUntil } from "@/lib/exam";
+import { LENS_QUERY } from "@/lib/tutor/lens";
 import { keepCited, retrievedKeys } from "@/lib/tutor/keep-cited";
 import { preferAnswerCitations } from "@/lib/tutor/page-role";
 import { PAPER_TOOLS, runPaperTool, type Source } from "@/lib/tutor/tools";
@@ -130,6 +131,7 @@ export async function POST(request: Request) {
   // In a study session, paper actions work on whichever paper is open.
   const paperAction = action.startsWith("paper_");
   const paper = isPaper || paperAction ? materials.find((m) => m.id === paperId) : undefined;
+  const paperLens = (paper && state.lenses.get(paper.id)) || "stem";
   const focusXRay = paper ? state.xrays.get(paper.id) ?? null : null;
 
   // Give paper-level actions the opening (abstract/intro) and conclusion as
@@ -151,11 +153,11 @@ export async function POST(request: Request) {
     paper && paperAction
       ? `${paper.title} ${
           action === "paper_math"
-            ? "equation theorem lemma proof notation loss objective"
+            ? LENS_QUERY[paperLens].math
             : action === "paper_critique"
-              ? "limitation assumption ablation baseline experiment evaluation"
+              ? LENS_QUERY[paperLens].critique
               : action === "paper_intuition" || action === "paper_feynman"
-                ? "method algorithm contribution intuition"
+                ? LENS_QUERY[paperLens].intuition
                 : ""
         }`
       : "",
@@ -204,6 +206,7 @@ export async function POST(request: Request) {
         materials,
         daysLeft: daysUntil(state.session.exam_date, toISODate(new Date())),
         focusSheet: focusExamSheet,
+        lens: focusDocForExam ? state.lenses.get(focusDocForExam) : undefined,
         memory: state.memory,
         excerpts,
         figures,
@@ -219,6 +222,7 @@ export async function POST(request: Request) {
         reviews: state.reviews,
         focusDocId: paper?.id ?? null,
         focusXRay,
+        lens: paperLens,
         memory: state.memory,
         excerpts,
         figures,
@@ -243,7 +247,7 @@ export async function POST(request: Request) {
   const system = prompt + saved;
   const examAction = action.startsWith("exam_");
   const baseInstruction =
-    ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message)) ||
+    ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message, paperLens)) ||
     ((isExam || examAction) && buildExamInstruction(action, materials, sel, shownCurrent, message)) ||
     buildUserInstruction({ action, message, materials, selection: sel, topic, figure });
   const instruction = image
@@ -260,6 +264,7 @@ export async function POST(request: Request) {
     docLabel: multi ? (sel?.label ?? figure?.label) : undefined,
     topicTitle: isPaper || (paperAction && paper) ? paper?.title : topic?.title,
     citeLabels,
+    lens: paper ? paperLens : undefined,
   });
   const display = image ? (baseDisplay.trim() ? `${baseDisplay}\n\n_(Attached image)_` : "_(Attached image)_") : baseDisplay;
 

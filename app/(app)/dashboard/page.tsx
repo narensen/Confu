@@ -3,7 +3,7 @@ import { Library, type LibrarySession, type NextStep } from "@/components/dashbo
 import { getCurrentRole, requireUser } from "@/lib/dal";
 import type { ExamSheet } from "@/lib/exam";
 import { getKeyInfo } from "@/lib/groq-keys";
-import { isOwner } from "@/lib/plans";
+import { isHosted } from "@/lib/plans";
 import { paperStatus, type PaperStatus, type PaperXRay } from "@/lib/paper";
 import { createClient } from "@/lib/supabase/server";
 import { docLabel, type SessionKind } from "@/lib/types";
@@ -169,5 +169,5 @@ async function LibraryLoader() {
   });
 
   const [key, role] = await Promise.all([getKeyInfo(supabase, user.id, null), getCurrentRole()]);
-  return <Library name={user.name} sessions={sessions} needsKey={!key && !isOwner(role)} />;
+  return <Library name={user.name} sessions={sessions} needsKey={!key && !isHosted(role)} />;
 }
