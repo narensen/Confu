@@ -39,8 +39,10 @@ const Body = z.object({
   documentIds: z.array(z.uuid()).max(60).optional(),
   // Optional pasted/attached image (handwritten solution, whiteboard photo, screenshot).
   image: z.string().regex(/^data:image\/(jpeg|png|webp);base64,/).optional(),
-  // Prepare the lesson and hand it to a harness on the student's computer.
+  // Prepare the lesson and hand it to a harness or in-browser local LLM.
   local: z.boolean().optional(),
+  // Tighter context budget for small (0.8B–4B) in-browser models so prefill stays fast.
+  compact: z.boolean().optional(),
 });
 
 const MAX_CHAT_IMAGE_BYTES = 3_800_000;
@@ -71,7 +73,7 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new Response("Invalid request", { status: 400 });
-  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, image, local = false } = parsed.data;
+  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, image, local = false, compact = false } = parsed.data;
   if (action === "chat" && !message?.trim() && !selection && !image) return new Response("Empty message", { status: 400 });
   if (image) {
     const rawBytes = Buffer.from(image.slice(image.indexOf(",") + 1), "base64").byteLength;
@@ -162,7 +164,19 @@ export async function POST(request: Request) {
     .join(" ");
 
   const [{ excerpts, figures }, history, keptAnswers] = await Promise.all([
-    retrieveContext(supabase, { sessionId, materials, action, query, current, focus, topic, highlightId, extraPages, scopeIds: scope }),
+    retrieveContext(supabase, {
+      sessionId,
+      materials,
+      action,
+      query,
+      current,
+      focus,
+      topic,
+      highlightId,
+      extraPages,
+      scopeIds: scope,
+      maxBudget: compact ? 4_200 : undefined,
+    }),
     // A cleared chat keeps its rows (study days stay on the streak) without the words.
     supabase
       .from("messages")
@@ -252,19 +266,24 @@ export async function POST(request: Request) {
   // Strip first, then cut. A stored scratchpad is usually the start of the
   // message; slicing first would keep the scratchpad and drop the answer,
   // and the next turn would reason about it again.
+  const pastLimit = compact ? 4 : HISTORY_TURNS;
+  const turnChars = compact ? 900 : 1800;
   const pastTurns = ((history.data ?? []) as { role: "user" | "assistant"; content: string }[])
+    .slice(0, pastLimit)
     .reverse()
     .map((m) => ({
       role: m.role,
-      content: (m.role === "assistant" ? stripReasoning(m.content) : m.content).slice(0, 1800).trim(),
+      content: (m.role === "assistant" ? stripReasoning(m.content) : m.content).slice(0, turnChars).trim(),
     }))
     .filter((m) => m.content);
 
-  // A local harness teaches from this brief. The model call happens on the
-  // student's computer, so this request stops once the brief is ready.
+  // A local harness or in-browser WebGPU model teaches from this brief.
   if (local) {
+    const compactNote = compact
+      ? "\n\nKeep the answer clear, focused, and well-structured in Markdown (use $...$ for inline math). Ground every claim in the excerpts above and cite pages like (p. 4)."
+      : "";
     return Response.json({
-      system,
+      system: system + compactNote,
       history: pastTurns,
       instruction,
       display,

@@ -3,6 +3,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/dialogs";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
+import { unloadLocalModel, useLocalLlm } from "@/lib/local-llm/client";
+import { findLocalModel, formatBytes } from "@/lib/local-llm/models";
 import { createClient } from "@/lib/supabase/client";
 import { routeOf, track } from "@/lib/telemetry";
 import { ACTION_LABELS } from "@/lib/tutor/format";
@@ -202,6 +204,7 @@ export function ChatPanel({
 
   return (
     <div className="flex h-full min-w-0 flex-col">
+      <LocalDownloadBanner />
       {paperFocus && (
         <div className="flex shrink-0 items-center gap-2.5 border-b border-line bg-paper px-5 py-2.5 text-xs">
           <span className="shrink-0 rounded bg-ink px-1.5 py-px font-mono text-[11px] font-medium text-on-ink">{paperFocus.label}</span>
@@ -1093,6 +1096,40 @@ function ExamEmptyState({
         <span>Highlight key lines in the PDF, then press <span className="font-mono text-ink">m</span> for Recall Mask.</span>
         <button type="button" onClick={onOpenPractice} className="whitespace-nowrap font-medium text-ink underline underline-offset-4 hover:opacity-70">
           Open Cram Sheet →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Shown automatically at the top of chat while a local in-browser model is
+// downloading weights into CacheStorage or warming up on WebGPU.
+function LocalDownloadBanner() {
+  const llm = useLocalLlm();
+  if (llm.status !== "downloading" && llm.status !== "loading") return null;
+  const spec = findLocalModel(llm.selectedId);
+  const name = spec?.name ?? "Local AI";
+  return (
+    <div className="shrink-0 border-b border-ink bg-brand-faint px-4 py-2.5 text-xs" role="status" aria-live="polite">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="truncate font-medium text-ink">
+          {llm.status === "loading" ? `Initializing ${name} on GPU…` : `Downloading ${name}…`}
+        </span>
+        <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-ink">{llm.pct}%</span>
+      </div>
+      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full border border-ink/20 bg-panel">
+        <div
+          className="h-full bg-ink transition-[width] duration-200 ease-[var(--ease-out)]"
+          style={{ width: `${Math.max(llm.pct, llm.status === "loading" ? 99 : 2)}%` }}
+        />
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-muted">
+        <span className="truncate">
+          {llm.totalBytes > 0 ? `${formatBytes(llm.loadedBytes)} / ${formatBytes(llm.totalBytes)}` : "Connecting to Hugging Face…"}
+          {llm.activeFile ? ` · ${llm.activeFile}` : ""}
+        </span>
+        <button type="button" onClick={unloadLocalModel} className="shrink-0 text-ink underline underline-offset-2 hover:text-danger">
+          Cancel
         </button>
       </div>
     </div>

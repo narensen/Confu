@@ -9,14 +9,20 @@ import {
   saveConsent,
   saveTutorLink,
   storedTutor,
+  TUTOR_SELECT_EVENT,
   type BridgeHealth,
   type BridgeModel,
   type LocalConsent,
   type TutorLink,
 } from "@/lib/harness-client";
+import { LocalModelCard } from "@/components/workspace/LocalModelCard";
+import { useLocalLlm } from "@/lib/local-llm/client";
+import { findLocalModel } from "@/lib/local-llm/models";
 
 const NAMES: Record<TutorLink["id"], string> = {
   groq: "Confu",
+  browser: "Local AI",
+  ollama: "Ollama",
   claude: "Claude",
   codex: "ChatGPT",
   antigravity: "Gemini",
@@ -38,6 +44,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   const [computer, setComputer] = useState<{ os: DesktopOS; mobile: boolean }>({ os: "linux", mobile: false });
   const [consent, setConsent] = useState<LocalConsent>("no");
   const [asking, setAsking] = useState(false);
+  const llm = useLocalLlm();
   const linkRef = useRef(link);
   // Set when the student said yes in this session. If no bridge answers,
   // the menu opens with the one-time setup instead of failing quietly.
@@ -79,6 +86,27 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded]);
 
+  // Listen when KeyGate or another panel switches to Local Browser AI.
+  useEffect(() => {
+    const onSelect = (e: Event) => {
+      const detail = (e as CustomEvent<{ id?: TutorLink["id"]; model?: string | null; modelName?: string | null }>).detail;
+      if (detail?.id !== "browser") return;
+      const next: TutorLink = {
+        ...linkRef.current,
+        id: "browser",
+        model: detail.model ?? null,
+        modelName: detail.modelName ?? null,
+        connected: true,
+        installed: true,
+      };
+      linkRef.current = next;
+      setLink(next);
+      onChangeRef.current(next);
+    };
+    window.addEventListener(TUTOR_SELECT_EVENT, onSelect);
+    return () => window.removeEventListener(TUTOR_SELECT_EVENT, onSelect);
+  }, []);
+
   function allow() {
     saveConsent("yes");
     setConsent("yes");
@@ -116,9 +144,10 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   // With permission, probe from the moment the session opens and keep
   // probing, so a bridge that starts later is picked up and one that stops
   // is noticed before the next question. Without it, probe only while the
-  // menu is open or a harness is the tutor, so the browser isn't asked for
-  // loopback by someone who said no.
-  const looking = consent === "yes" || open || link.id !== "groq";
+  // menu is open or a bridge harness is the tutor, so the browser isn't asked
+  // for loopback by someone who said no or is using Local Browser AI.
+  const isDirectEngine = (id: TutorLink["id"]) => id === "groq" || id === "browser";
+  const looking = consent === "yes" || open || !isDirectEngine(link.id);
   useEffect(() => {
     if (!looking) return;
     let stop = false;
@@ -136,7 +165,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
             justAllowed.current = false;
             setOpen(true);
           }
-          if (current.id === "groq") return;
+          if (current.id === "groq" || current.id === "browser") return;
           const next = { ...current, connected: false };
           if (next.connected !== current.connected) {
             linkRef.current = next;
@@ -152,15 +181,16 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         justAllowed.current = false;
         if (consent === "yes" && found) {
           // Keep the last pick if it's installed, else the first one found.
-          // Choosing Confu on purpose sticks.
+          // Choosing Confu or Local Browser AI on purpose sticks.
           const usable = (id: TutorLink["id"]) => found.harnesses.some((h) => h.id === id && h.installed);
-          const explicitConfu = storedTutor() === "groq";
+          const pickedDirectly = storedTutor();
+          const explicitDirect = pickedDirectly === "groq" || pickedDirectly === "browser";
           const first = HARNESSES.find((h) => usable(h.id));
-          if (first && !explicitConfu && !usable(current.id)) {
+          if (first && !explicitDirect && !usable(current.id)) {
             current = { ...current, id: first.id, model: null, modelName: null };
           }
         }
-        if (current.id === "groq") return;
+        if (current.id === "groq" || current.id === "browser") return;
         const row = found?.harnesses.find((h) => h.id === current.id);
         const options = row?.models ?? [];
         const picked = options.find((m) => m.id === current.model);
@@ -186,7 +216,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
           justAllowed.current = false;
           setOpen(true);
         }
-        if (current.id === "groq") return;
+        if (current.id === "groq" || current.id === "browser") return;
         const next = { ...current, connected: false };
         if (next.connected !== current.connected) {
           linkRef.current = next;
@@ -197,7 +227,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
     };
     void look();
     // Waiting for a bridge that isn't there yet doesn't need to be quick.
-    const timer = window.setInterval(() => void look(), open || link.id !== "groq" ? 4000 : 10000);
+    const timer = window.setInterval(() => void look(), open || (link.id !== "groq" && link.id !== "browser") ? 4000 : 10000);
     return () => {
       stop = true;
       window.clearInterval(timer);
@@ -205,6 +235,19 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   }, [link.id, open, looking, consent]);
 
   function choose(id: TutorLink["id"]) {
+    if (id === "browser") {
+      const spec = findLocalModel(llm.loadedId ?? llm.selectedId);
+      publish({
+        ...linkRef.current,
+        id: "browser",
+        model: spec?.id ?? llm.selectedId,
+        modelName: spec?.name ?? null,
+        connected: true,
+        installed: true,
+      });
+      if (llm.status === "ready" || llm.status === "generating") setOpen(false);
+      return;
+    }
     const row = id === "groq" ? null : health?.harnesses.find((h) => h.id === id);
     const installed = id === "groq" || Boolean(row?.installed);
     const connected = id !== "groq" && Boolean(health) && installed;
@@ -218,7 +261,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
   }
 
   function pickModel(model: BridgeModel) {
-    if (linkRef.current.id === "groq") return;
+    if (linkRef.current.id === "groq" || linkRef.current.id === "browser") return;
     publish({ ...linkRef.current, model: model.id, modelName: model.name });
     setOpen(false);
   }
@@ -231,13 +274,22 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
     } catch {}
   }
 
-  const selected = link.id === "groq" ? null : harnessById(link.id);
+  const selected = link.id === "groq" || link.id === "browser" ? null : harnessById(link.id);
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const statusOf = (id: HarnessId) => {
     if (checking && !health) return "Checking";
     if (!health) return "Bridge off";
     return health.harnesses.find((h) => h.id === id)?.installed ? "Ready" : "Not installed";
   };
+
+  const localDownloading = llm.status === "downloading" || llm.status === "loading";
+  const localReady = llm.status === "ready" || llm.status === "generating";
+  const activeLocalSpec = findLocalModel(llm.loadedId ?? llm.selectedId);
+  const triggerLabel = localDownloading
+    ? `Local · ${llm.pct}%`
+    : link.id === "browser" && localReady && activeLocalSpec
+      ? activeLocalSpec.name
+      : NAMES[link.id];
 
   return (
     <div ref={root} className="relative">
@@ -246,7 +298,7 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Tutor: ${NAMES[link.id]}. Choose who teaches`}
+        aria-label={`Tutor: ${triggerLabel}. Choose who teaches`}
         title="Choose who teaches"
         onClick={() => {
           const next = !open;
@@ -254,9 +306,11 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
           setOpen(next);
           if (next) setChecking(true);
         }}
-        className="flex h-7 max-w-44 items-center gap-1 rounded-md px-1.5 text-sm text-muted transition hover:bg-paper hover:text-ink aria-expanded:bg-paper aria-expanded:text-ink"
+        className="flex h-7 max-w-44 items-center gap-1.5 rounded-md px-1.5 text-sm text-muted transition hover:bg-paper hover:text-ink aria-expanded:bg-paper aria-expanded:text-ink"
       >
-        <span className="truncate">{NAMES[link.id]}</span>
+        {localDownloading && <span aria-hidden className="size-1.5 shrink-0 animate-pulse rounded-full bg-ink" />}
+        {!localDownloading && link.id === "browser" && localReady && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-ok" />}
+        <span className="truncate tabular-nums">{triggerLabel}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden className={`shrink-0 ${open ? "rotate-180" : ""}`}>
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -270,8 +324,8 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
         >
           <p className="text-sm font-medium text-ink">Teach with AI on this computer?</p>
           <p className="mt-1">
-            Confu can teach with Claude, ChatGPT, Gemini or Grok if one is signed in here. It looks for them now and each time a session opens. Your browser
-            may ask to allow access to this device.
+            Confu can teach with Ollama, Claude, ChatGPT, Gemini or Grok if one is running here — or run a tiny free AI right inside your browser. Your
+            browser may ask to allow access to this device.
           </p>
           <div className="mt-2.5 flex gap-2">
             <button type="button" onClick={allow} className="rounded-md border border-ink bg-ink px-2.5 py-1 text-xs font-medium text-panel">
@@ -285,11 +339,35 @@ export function HarnessBar({ onChange }: { onChange: (link: TutorLink) => void }
       )}
 
       {open && (
-        <div role="menu" aria-label="Tutors" className="animate-pop absolute top-full left-0 z-50 mt-2 max-h-[70vh] w-72 origin-top-left overflow-y-auto rounded-2xl border border-ink bg-panel shadow-hard">
+        <div role="menu" aria-label="Tutors" className="animate-pop absolute top-full left-0 z-50 mt-2 max-h-[78vh] w-80 origin-top-left overflow-y-auto rounded-2xl border border-ink bg-panel shadow-hard">
           <button type="button" role="menuitem" onClick={() => choose("groq")} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-paper">
             <span className="min-w-0 flex-1">Confu</span>
+            <span className="shrink-0 font-mono text-xs text-muted">Cloud</span>
             <Mark on={link.id === "groq"} />
           </button>
+          <button type="button" role="menuitem" onClick={() => choose("browser")} className="flex w-full items-center gap-2 border-t border-line/60 px-3 py-2 text-left text-sm hover:bg-paper">
+            <span className="min-w-0 flex-1 font-medium text-ink">Local AI</span>
+            <span
+              className={`shrink-0 font-mono text-xs tabular-nums ${
+                localDownloading ? "font-semibold text-ink" : localReady ? "text-ok" : "text-muted"
+              }`}
+            >
+              {localDownloading ? `${llm.pct}%` : localReady ? "Ready" : "Free · Browser"}
+            </span>
+            <Mark on={link.id === "browser"} />
+          </button>
+          {link.id === "browser" && (
+            <div className="border-y border-line bg-paper/45 p-2.5">
+              <LocalModelCard
+                compact
+                onReady={(spec) => {
+                  publish({ ...linkRef.current, id: "browser", model: spec.id, modelName: spec.name, connected: true, installed: true });
+                  setOpen(false);
+                }}
+              />
+            </div>
+          )}
+          <p className="border-t border-line px-3 pt-2 pb-1 font-mono text-[10px] tracking-widest text-muted uppercase">On this computer</p>
           {HARNESSES.map((h) => {
             const status = statusOf(h.id);
             const on = link.id === h.id;

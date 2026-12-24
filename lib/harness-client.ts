@@ -34,12 +34,16 @@ export function saveConsent(v: "yes" | "no") {
   localStorage.setItem(CONSENT_KEY, v);
 }
 
-// Did the student pick a tutor themselves? Picking Confu on purpose means
-// a harness found later must not take over.
+function isTutorEngine(id: string | null): id is TutorEngine {
+  return id === "groq" || id === "browser" || id === "ollama" || id === "claude" || id === "codex" || id === "antigravity" || id === "grok";
+}
+
+// Did the student pick a tutor themselves? Picking Confu or Local Browser AI on purpose means
+// a bridge harness found later must not take over.
 export function storedTutor(): TutorEngine | null {
   if (typeof localStorage === "undefined") return null;
   const id = localStorage.getItem(ENGINE_KEY);
-  return id === "groq" || id === "claude" || id === "codex" || id === "antigravity" || id === "grok" ? id : null;
+  return isTutorEngine(id) ? id : null;
 }
 
 export type TutorLink = {
@@ -66,22 +70,35 @@ export function loadTutorLink(): TutorLink {
   if (typeof localStorage === "undefined") return GROQ_LINK;
   const id = localStorage.getItem(ENGINE_KEY);
   const effort = localStorage.getItem(EFFORT_KEY) === "medium" ? "medium" : "low";
-  const engine: TutorEngine = id === "claude" || id === "codex" || id === "antigravity" || id === "grok" ? id : "groq";
-  const model = engine === "groq" ? null : modelMap()[engine] || null;
+  const engine: TutorEngine = isTutorEngine(id) ? id : "groq";
+  const model = engine === "groq" || engine === "browser" ? null : modelMap()[engine] || null;
   // The bridge no longer asks for a code. Drop any code saved by an older page.
   localStorage.removeItem(TOKEN_KEY);
-  return { id: engine, effort, model, modelName: null, connected: false, installed: engine === "groq" };
+  return { id: engine, effort, model, modelName: null, connected: engine === "browser", installed: engine === "groq" || engine === "browser" };
 }
+
+export const TUTOR_SELECT_EVENT = "confu:tutor-select";
 
 export function saveTutorLink(link: Pick<TutorLink, "id" | "effort" | "model">) {
   localStorage.setItem(ENGINE_KEY, link.id);
   localStorage.setItem(EFFORT_KEY, link.effort);
   localStorage.removeItem(TOKEN_KEY);
-  if (link.id !== "groq") {
+  if (link.id !== "groq" && link.id !== "browser") {
     const map = modelMap();
     if (link.model) map[link.id] = link.model;
     else delete map[link.id];
     localStorage.setItem(MODEL_KEY, JSON.stringify(map));
+  }
+}
+
+export function activateBrowserTutor(modelId?: string, modelName?: string) {
+  saveTutorLink({ id: "browser", effort: "low", model: modelId ?? null });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(TUTOR_SELECT_EVENT, {
+        detail: { id: "browser", model: modelId ?? null, modelName: modelName ?? null },
+      }),
+    );
   }
 }
 
@@ -142,7 +159,7 @@ export async function teachWithHarness(
   onChunk: (text: string) => void,
   signal?: AbortSignal,
 ): Promise<string> {
-  if (link.id === "groq") throw new Error("Pick a harness first.");
+  if (link.id === "groq" || link.id === "browser") throw new Error("Pick a local bridge harness first.");
   const res = await loopbackFetch(`${BRIDGE_ORIGIN}/teach`, {
     signal,
     method: "POST",

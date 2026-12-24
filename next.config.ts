@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   // Loaded by Node at runtime rather than bundled (it picks its platform build itself).
-  serverExternalPackages: ["youtubei.js"],
+  serverExternalPackages: ["youtubei.js", "onnxruntime-node", "sharp"],
   // Documents became sessions; existing documents kept their id as the session id.
   async redirects() {
     return [{ source: "/doc/:id", destination: "/session/:id", permanent: false }];

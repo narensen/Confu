@@ -6,8 +6,10 @@ import { deleteDocument } from "@/components/dashboard/actions";
 import type { RegionCapture, TextSelection } from "@/components/pdf/PdfViewer";
 import { JSON_HEADERS, KEY_ERROR_EVENT, notifyAiUsed, readAiError } from "@/lib/ai-errors";
 import { GROQ_LINK, teachWithHarness, type TutorLink } from "@/lib/harness-client";
-import { harnessById } from "@/lib/harnesses";
+import { harnessById, type HarnessId } from "@/lib/harnesses";
 import { HarnessBar } from "@/components/workspace/HarnessBar";
+import { getLocalLlmSnapshot, subscribeLocalLlm, teachWithBrowserLlm } from "@/lib/local-llm/client";
+import { findLocalModel } from "@/lib/local-llm/models";
 import { hashText } from "@/lib/hash";
 import type { KeyInfo } from "@/lib/groq-keys";
 import { emptyReview, isPaperDoc, paperStatus, statusPatch, type PaperReview, type PaperXRay } from "@/lib/paper";
@@ -511,9 +513,15 @@ export function Workspace({
   const send = useCallback(
     async (req: SendRequest) => {
       const harness = harnessRef.current;
+      const viaBrowser = harness.id === "browser";
+      const viaBridge = harness.id !== "groq" && harness.id !== "browser";
       // Attached screenshots use Groq's multimodal vision model directly.
-      const viaHarness = harness.id !== "groq" && !req.image;
-      if (locked && !viaHarness) return revealGate();
+      const viaLocal = (viaBrowser || viaBridge) && !req.image;
+      if (viaBrowser && req.image && locked) {
+        toast("In-browser Local AI is text-only right now. Add a Groq key or switch Tutors to send images.", "error");
+        return;
+      }
+      if (locked && !viaLocal) return revealGate();
       if (busyRef.current) return;
       lastReqRef.current = req;
       busyRef.current = true;
@@ -548,7 +556,19 @@ export function Workspace({
         { id: replyId, role: "assistant", action: req.action, content: "", ...meta, highlight_id: null, created_at: now },
       ]);
       revealTutor();
-      setBusy(viaHarness ? `Asking ${harnessById(harness.id)?.name || "the tutor"}…` : req.image ? "Reading your image…" : "Thinking…");
+      const snap0 = viaBrowser ? getLocalLlmSnapshot() : null;
+      const activeLocalName = snap0 ? findLocalModel(snap0.loadedId ?? snap0.selectedId)?.name ?? "Local AI" : "Local AI";
+      setBusy(
+        viaBrowser && !req.image
+          ? snap0?.status === "ready"
+            ? `Thinking locally (${activeLocalName})…`
+            : `Preparing ${activeLocalName}…`
+          : viaBridge && !req.image
+            ? `Asking ${harnessById(harness.id as HarnessId)?.name || "the tutor"}…`
+            : req.image
+              ? "Reading your image…"
+              : "Thinking…",
+      );
 
       let rafId = 0;
       let queuedReply: string | null = null;
@@ -574,7 +594,75 @@ export function Workspace({
         });
       };
       try {
-        if (viaHarness) {
+        if (viaBrowser && !req.image) {
+          const prepared = await fetch("/api/chat", {
+            method: "POST",
+            headers: JSON_HEADERS,
+            signal: abort.signal,
+            body: JSON.stringify({
+              sessionId: session.id,
+              documentId: activeDoc?.id ?? null,
+              action: req.action,
+              message: req.message,
+              page: safePage,
+              topicId: topic?.id ?? null,
+              selection: req.selection ?? null,
+              highlightId: req.highlightId ?? null,
+              documentIds: citing.length ? citing : undefined,
+              local: true,
+              compact: true,
+            }),
+          });
+          if (!prepared.ok) throw new Error(await readAiError(prepared));
+          const prep = (await prepared.json()) as {
+            system: string;
+            history: { role: string; content: string }[];
+            instruction: string;
+            display: string;
+            citeMode: boolean;
+            multi: boolean;
+            retrieved: { label: string; page: number }[];
+          };
+          const unsubscribe = subscribeLocalLlm(() => {
+            const s = getLocalLlmSnapshot();
+            const mName = findLocalModel(s.loadedId ?? s.selectedId)?.name ?? "Local AI";
+            if (s.status === "downloading") setBusy(`Downloading ${mName}… ${s.pct}%`);
+            else if (s.status === "loading") setBusy(`Loading ${mName} on GPU…`);
+            else if (s.status === "generating") setBusy(`Writing locally (${mName})…`);
+          });
+          let answer: string;
+          try {
+            answer = await teachWithBrowserLlm(prep, (text) => setReplySmooth(text), abort.signal);
+          } finally {
+            unsubscribe();
+          }
+          if (queuedReply !== null) setReply(queuedReply);
+          setBusy(null);
+          const saved = await fetch("/api/chat/commit", {
+            method: "POST",
+            headers: JSON_HEADERS,
+            body: JSON.stringify({
+              sessionId: session.id,
+              action: req.action,
+              display: prep.display,
+              reply: answer,
+              documentId: where?.documentId ?? null,
+              page: where?.page && where.page > 0 ? where.page : null,
+              topicId: topic?.id ?? null,
+              highlightId: req.highlightId ?? null,
+              citeMode: prep.citeMode,
+              multi: prep.multi,
+              retrieved: prep.retrieved,
+              selection: req.selection ?? null,
+            }),
+          });
+          if (saved.ok) {
+            const body = (await saved.json()) as { reply?: string };
+            if (body.reply) setReply(body.reply);
+          }
+          return;
+        }
+        if (viaBridge && !req.image) {
           if (!harness.connected) throw new Error("That tutor isn't connected. Open Tutors — the bridge has to be set up on this computer, and the harness has to be installed.");
           const prepared = await fetch("/api/chat", {
             method: "POST",
@@ -604,7 +692,7 @@ export function Workspace({
             retrieved: { label: string; page: number }[];
           };
           let hideAsking: number | undefined;
-          const tutorName = harnessById(harness.id)?.name || "the tutor";
+          const tutorName = harnessById(harness.id as HarnessId)?.name || "the tutor";
           const answer = await teachWithHarness(harness, prep, (text) => {
             setReply(text);
             // Drop the cursor as soon as the words stop. The CLI often keeps
@@ -693,7 +781,7 @@ export function Workspace({
         }
         const raw = err instanceof Error ? err.message : "Something went wrong.";
         const message =
-          viaHarness && /failed to fetch|networkerror|load failed/i.test(raw)
+          viaBridge && !req.image && /failed to fetch|networkerror|load failed/i.test(raw)
             ? "Couldn't reach the bridge on this computer. Run its setup command again from Tutors, and allow access if the browser asks."
             : raw;
         setReply(`⚠️ ${message}`);
@@ -1987,7 +2075,7 @@ export function Workspace({
     <>
       <TutorHeader
         busy={Boolean(busy)}
-        onClear={messages.length && !locked ? () => void clearChat() : undefined}
+        onClear={messages.length && (!locked || localTutor) ? () => void clearChat() : undefined}
         onFold={onFold}
         onExpand={onExpand}
         expanded={expanded}

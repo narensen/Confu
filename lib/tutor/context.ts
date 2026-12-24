@@ -173,9 +173,11 @@ export async function retrieveContext(
     extraPages?: PageRef[];
     // Files the student turned on for this question. Null keeps a session-wide search.
     scopeIds?: string[] | null;
+    // Tighter character budget for small local / in-browser LLMs (default 11,000).
+    maxBudget?: number;
   },
 ): Promise<{ excerpts: Excerpt[]; figures: FigureNote[] }> {
-  const { sessionId, materials, action, query, current, focus, topic, highlightId, extraPages = [], scopeIds = null } = input;
+  const { sessionId, materials, action, query, current, focus, topic, highlightId, extraPages = [], scopeIds = null, maxBudget = TOTAL_BUDGET } = input;
   const labelOf = new Map(materials.map((m) => [m.id, m.label]));
   const allowed = scopeIds?.length ? new Set(scopeIds) : null;
   const inScope = (id: string) => !allowed || allowed.has(id);
@@ -229,11 +231,11 @@ export async function retrieveContext(
   const push = (docId: string, page: number, text: string, reason: string, max: number) => {
     const k = key(docId, page);
     const label = labelOf.get(docId);
-    if (!label || seen.has(k) || !text?.trim() || used >= TOTAL_BUDGET) return;
+    if (!label || seen.has(k) || !text?.trim() || used >= maxBudget) return;
     const kind = pageKind(text);
     // A question sheet is only there so the answer pages can be told apart from it.
     const cap = kind === "question" ? Math.min(max, 700) : max;
-    const cut = windowed(text, query, Math.min(cap, TOTAL_BUDGET - used));
+    const cut = windowed(text, query, Math.min(cap, maxBudget - used));
     const stated =
       kind === "question" ? "asks the question. Do not cite this page for the answer" : kind === "answer" ? "where the answer is written" : reason;
     seen.add(k);

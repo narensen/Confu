@@ -6,19 +6,20 @@ export const BRIDGE_PORT = 17321;
 export const BRIDGE_ORIGIN = `http://127.0.0.1:${BRIDGE_PORT}`;
 
 export type DesktopOS = "mac" | "windows" | "linux";
-export type HarnessId = "claude" | "codex" | "antigravity" | "grok";
-export type TutorEngine = "groq" | HarnessId;
+export type HarnessId = "ollama" | "claude" | "codex" | "antigravity" | "grok";
+export type TutorEngine = "groq" | "browser" | HarnessId;
 export type TeachEffort = "low" | "medium";
 
 export type HarnessInfo = {
   id: HarnessId;
   name: string;
   bin: string;
-  // What they run once, in a new terminal, to sign in.
+  // What they run once, in a new terminal, to sign in or pull a model.
   signIn: string;
 };
 
 export const HARNESSES: HarnessInfo[] = [
+  { id: "ollama", name: "Ollama", bin: "ollama", signIn: "ollama pull qwen3:4b" },
   { id: "claude", name: "Claude", bin: "claude", signIn: "claude" },
   { id: "codex", name: "ChatGPT", bin: "codex", signIn: "codex" },
   { id: "antigravity", name: "Gemini", bin: "agy", signIn: "agy" },
@@ -32,6 +33,7 @@ export const harnessById = (id: string): HarnessInfo | undefined => HARNESSES.fi
 export function installCommand(id: HarnessId, os: DesktopOS): string {
   if (os === "windows") {
     const url = {
+      ollama: "https://ollama.com/install.ps1",
       claude: "https://claude.ai/install.ps1",
       codex: "https://chatgpt.com/codex/install.ps1",
       antigravity: "https://antigravity.google/cli/install.ps1",
@@ -40,12 +42,13 @@ export function installCommand(id: HarnessId, os: DesktopOS): string {
     return `irm ${url} | iex`;
   }
   const url = {
+    ollama: "https://ollama.com/install.sh",
     claude: "https://claude.ai/install.sh",
     codex: "https://chatgpt.com/codex/install.sh",
     antigravity: "https://antigravity.google/cli/install.sh",
     grok: "https://x.ai/cli/install.sh",
   }[id];
-  const shell = id === "codex" ? "sh" : "bash";
+  const shell = id === "codex" || id === "ollama" ? "sh" : "bash";
   return `curl -fsSL ${url} | ${shell}`;
 }
 

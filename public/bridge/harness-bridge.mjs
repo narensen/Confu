@@ -26,7 +26,8 @@ const TEACH_MS = 120_000;
 // Once the lesson text stops growing, end the turn. Kept long enough that
 // normal streaming pauses or reasoning between paragraphs never get cut off.
 const QUIET_MS = 4000;
-const BRIDGE_VERSION = 3;
+const BRIDGE_VERSION = 4;
+const OLLAMA_ORIGIN = (process.env.OLLAMA_HOST || "http://127.0.0.1:11434").replace(/\/$/, "");
 
 // Only Confu's own pages may use the bridge. Any other site gets 403, so a
 // page you happen to open can't spend your harness. Add more with
@@ -46,6 +47,7 @@ function allowedOrigin(origin) {
 }
 
 const HARNESSES = [
+  { id: "ollama", name: "Ollama", bin: "ollama" },
   { id: "claude", name: "Claude", bin: "claude" },
   { id: "codex", name: "ChatGPT", bin: "codex" },
   { id: "antigravity", name: "Gemini", bin: "agy" },
@@ -99,7 +101,8 @@ function readVersion(bin) {
 function cleanModel(id) {
   if (typeof id !== "string") return null;
   const s = id.trim();
-  return /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/.test(s) ? s : null;
+  if (s.includes("..")) return null;
+  return /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,120}$/.test(s) ? s : null;
 }
 
 function visibleText(raw) {
@@ -218,8 +221,21 @@ async function grokModels() {
   rememberModels("grok", { current: current?.id || null, currentName: current?.name || null, list });
 }
 
+async function ollamaModels() {
+  try {
+    const res = await fetch(`${OLLAMA_ORIGIN}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return;
+    const json = await res.json();
+    const list = (Array.isArray(json?.models) ? json.models : [])
+      .filter((m) => m && typeof m.name === "string" && cleanModel(m.name))
+      .map((m) => ({ id: m.name.trim(), name: m.name.trim().slice(0, 80) }));
+    const current = list[0] || null;
+    rememberModels("ollama", { current: current?.id || null, currentName: current?.name || null, list });
+  } catch {}
+}
+
 async function refreshModels() {
-  for (const load of [claudeModels, codexModels, agyModels, grokModels]) {
+  for (const load of [ollamaModels, claudeModels, codexModels, agyModels, grokModels]) {
     try {
       await load();
     } catch {}
@@ -482,6 +498,72 @@ function runTeach(id, effort, model, prompt, res) {
   child.on("close", (code) => finish(code || 0));
 }
 
+async function runOllamaTeach(model, body, res) {
+  const chosen = cleanModel(model) || modelCache.ollama?.current;
+  if (!chosen) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("No Ollama models found. Run `ollama pull qwen3:4b` in a terminal first.");
+    return;
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), TEACH_MS);
+  res.on("close", () => ac.abort());
+  const messages = [
+    { role: "system", content: String(body.system || "").slice(0, 120_000) },
+    ...(Array.isArray(body.history)
+      ? body.history
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+          .map((m) => ({ role: m.role, content: m.content }))
+      : []),
+    { role: "user", content: String(body.instruction || "").slice(0, 40_000) },
+  ];
+  try {
+    const upstream = await fetch(`${OLLAMA_ORIGIN}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ac.signal,
+      body: JSON.stringify({ model: chosen, messages, stream: true }),
+    });
+    if (!upstream.ok || !upstream.body) {
+      const txt = await upstream.text().catch(() => "");
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end((txt || `Ollama returned HTTP ${upstream.status}. Make sure Ollama is running.`).slice(0, 600));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      for (;;) {
+        const nl = buf.indexOf("\n");
+        if (nl < 0) break;
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          const token = parsed?.message?.content;
+          if (typeof token === "string" && token) res.write(token);
+        } catch {}
+      }
+    }
+    res.end();
+  } catch (err) {
+    if (!res.headersSent) {
+      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(err instanceof Error ? err.message : "Could not reach Ollama at 127.0.0.1:11434.");
+    } else {
+      res.end();
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const server = createServer(async (req, res) => {
   cors(req, res);
   const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -528,6 +610,10 @@ const server = createServer(async (req, res) => {
     if (!versionOf(harness.bin)) {
       res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
       res.end(`${harness.name} is not installed.`);
+      return;
+    }
+    if (harness.id === "ollama") {
+      await runOllamaTeach(body.model, body, res);
       return;
     }
     runTeach(harness.id, effort, body.model, brief(body), res);
