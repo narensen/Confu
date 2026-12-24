@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CopyButton } from "@/components/packs/CopyButton";
+import { ShareToClass } from "@/components/site/ShareToClass";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { getUser } from "@/lib/dal";
 import { SOURCE_LABEL } from "@/lib/packs";
@@ -74,6 +75,7 @@ export default async function TemplatePage({ params }: PageProps<"/templates/[sl
                   <Start slug={t.slug} />
                 </Suspense>
               </div>
+              <ShareToClass path={`/templates/${t.slug}`} title={t.title} />
             </aside>
           </div>
         </section>

@@ -16,7 +16,7 @@ export async function GET() {
     return error ? { unavailable: error.message } : data;
   };
 
-  const [profile, sessions, documents, plans, topics, memory, highlights, messages, paperReviews, examAttempts, keys, usage, feedback, answerFeedback, events] = await Promise.all([
+  const [profile, sessions, documents, plans, topics, memory, highlights, messages, paperReviews, examAttempts, keys, usage, feedback, answerFeedback, events, school] = await Promise.all([
     table("profiles", "full_name, role, created_at"),
     table("study_sessions"),
     table("documents", "id, session_id, title, page_count, status, source_url, meta, outline, created_at"),
@@ -32,6 +32,7 @@ export async function GET() {
     table("feedback", "kind, message, path, status, created_at"),
     table("answer_feedback", "rating, comment, correction, answer, path, created_at"),
     table("events", "name, path, props, created_at"),
+    table("profiles", "school, tutor_language"),
   ]);
 
   const body = {
@@ -51,6 +52,7 @@ export async function GET() {
     feedback,
     answer_feedback: answerFeedback,
     usage_events: events,
+    school_work: school,
     note: "PDF files themselves aren't included; download them from your sessions. API keys are never exported.",
   };
 

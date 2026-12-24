@@ -127,7 +127,6 @@ export type CiteFiles = {
 const LAYOUT_KEY = "confu:layout";
 type Layout = { tutor: number; sheet: number; tutorOpen: boolean; pinned: boolean };
 const DEFAULT_LAYOUT: Layout = { tutor: 400, sheet: 440, tutorOpen: true, pinned: false };
-const TUTOR_RAIL = 40; // the folded tutor (w-10): its icon and name, on end
 const READER_MIN = 440; // a tool is only pinned beside the reader if this much is left for it
 const SHEET_MIN = 340;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -231,7 +230,7 @@ export function Workspace({
 
   // The layout: the tutor on the left, what you're reading in the middle, and
   // the session's tools in a small bar on the right edge that tucks itself
-  // away until the pointer comes near (see ToolDock). A tool slides out from it over the reader and goes away
+  // away until the pointer comes near (see ToolDock); a folded tutor does the same on the left. A tool slides out from it over the reader and goes away
   // when you click back into the page, or is pinned beside it. Full screen is the same layout without the app's header.
   // Phones show one thing at a time, switched from a tab bar.
   const wide = useSyncExternalStore(
@@ -454,7 +453,7 @@ export function Workspace({
   // the tutor. A pinned tool sits beside the reader (narrower if it must) only
   // while the reader keeps enough room; otherwise it floats over it.
   const tutorWidth = clamp(layout.tutor, 300, Math.max(300, Math.round(rootWidth * 0.45)));
-  const leftWidth = layout.tutorOpen ? tutorWidth : TUTOR_RAIL;
+  const leftWidth = layout.tutorOpen ? tutorWidth : 0;
   const floatWidth = clamp(layout.sheet, SHEET_MIN, Math.max(SHEET_MIN, Math.min(Math.round(rootWidth * 0.55), rootWidth - leftWidth - 120)));
   const roomBeside = rootWidth - leftWidth - READER_MIN;
   const canPin = roomBeside >= SHEET_MIN;

@@ -100,7 +100,7 @@ const FAQ: { q: string; a: ReactNode }[] = [
     a: (
       <>
         Yes. Every feature is free on an AI you bring: one that runs inside your browser with no key, Ollama, a free Groq key, or Claude,
-        ChatGPT, Gemini or Grok if you&apos;re already signed in on your computer. Hosted Pro is optional. It pays for the AI, so
+        ChatGPT, Gemini or Grok if you&apos;re already signed in on your computer. Confu Pro is optional. It pays for the AI, so
         there&apos;s nothing to set up. Confu is open source too, on{" "}
         <a href={SITE.repo} className="underline underline-offset-4">
           GitHub
@@ -311,7 +311,7 @@ export default function Home() {
                 body: "Ollama on your computer, a free Groq key, or the Claude, ChatGPT, Gemini or Grok you're signed in to.",
               },
               {
-                title: "Hosted Pro",
+                title: "Confu Pro",
                 price: PRO_ON_SALE ? `${PRICES.pro.usd} or ${PRICES.pro.inr} a month` : "Coming soon",
                 body: PRO_ON_SALE
                   ? `A fast tutor that works the moment you sign in, on our keys. Only need it for exams? A 14-day Exam Pass is ${PRICES.pass.usd} or ${PRICES.pass.inr}, once.`
@@ -342,6 +342,9 @@ export default function Home() {
             <a href={SITE.repo} className={`${ghostButtonClass} px-5 py-2.5`}>
               View on GitHub
             </a>
+            <Link href="/pricing" className={`${ghostButtonClass} px-5 py-2.5`}>
+              See pricing
+            </Link>
             <Link href="/templates" className={`${ghostButtonClass} px-5 py-2.5`}>
               Start from a template
             </Link>

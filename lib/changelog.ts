@@ -5,6 +5,17 @@ export type Release = { date: string; title: string; summary: string; items: str
 
 export const CHANGELOG: Release[] = [
   {
+    date: "2026-12-24",
+    title: "Your school's due dates, in one list",
+    summary: "This week gathers what your school set, your study plan, your reviews and your exams.",
+    items: [
+      "Connect the calendar link from Canvas, Moodle, Blackboard, Brightspace or Outlook and due dates stay up to date by themselves. Or add a calendar file, or type one in.",
+      "Tick work off when it's done, or press it to start a session with its name and deadline filled in.",
+      "The tutor can answer in 25 more languages. Choose yours in Settings, under Your AI.",
+      "Teachers: templates and study packs have buttons to post them to Google Classroom or Microsoft Teams.",
+    ],
+  },
+  {
     date: "2026-11-15",
     title: "A library that says what's next",
     summary: "Continue shows the next step, and Today gathers what's due across your sessions.",

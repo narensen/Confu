@@ -57,7 +57,7 @@ declare global {
 }
 
 const loaded = new Map<string, Promise<void>>();
-function script(src: string) {
+export function script(src: string) {
   if (!loaded.has(src)) {
     loaded.set(
       src,

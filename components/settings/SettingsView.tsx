@@ -11,6 +11,7 @@ import { SITE } from "@/lib/site";
 import { DeleteAccount, EmailField, NameField, PasswordForm, ResetLinkButton, SignOutEverywhereButton } from "./AccountForms";
 import { AppearanceSection } from "./AppearanceSection";
 import { ManageBilling, UpgradeButtons } from "./PlanButtons";
+import { LanguageSelect } from "./LanguageSelect";
 import { RemindersSection } from "./RemindersSection";
 import { Row, Section } from "./Section";
 import { SettingsNav, type NavItem } from "./SettingsNav";
@@ -27,6 +28,7 @@ export type SettingsData = {
   lastSignInAt: string | null;
   providers: string[]; // how they can sign in: "email" (password), "google"…
   account: KeyInfo | null;
+  language: string | null; // the tutor's; "" is English, null when the database can't store it yet
   sessionKeys: { id: string; sessionId: string; last4: string; title: string }[];
   usageKeys: UsageKey[];
 };
@@ -166,6 +168,11 @@ export function SettingsView(d: SettingsData) {
             >
               <span className="text-sm text-muted">In a session</span>
             </Row>
+            {d.language !== null && (
+              <Row label="Tutor's language" hint="The tutor answers in this language, whatever your files are in, and gives the English for technical terms. Small in-browser models may slip back into English.">
+                <LanguageSelect initial={d.language} />
+              </Row>
+            )}
             {d.owner && (
               <Row label="Server keys" hint="You run this deployment, so your requests use the server's GROQ_API_KEYS.">
                 <span className="text-sm">On</span>

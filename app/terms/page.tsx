@@ -12,7 +12,7 @@ export default function TermsPage() {
     <LegalPage
       eyebrow="Terms"
       title="Terms & Disclaimer"
-      updated="November 1, 2026"
+      updated="December 25, 2026"
       summary={
         <Bullets
           items={[
@@ -96,9 +96,14 @@ export default function TermsPage() {
               your own computer. Your use of that key or tool is between you and its provider, under its terms and limits.
             </>,
             <>
-              Where Hosted Pro is offered, it pays for the AI: your requests run on Confu&apos;s keys.
+              Where Confu Pro is offered, it pays for the AI: your requests run on Confu&apos;s keys.
               Pro renews each month until you cancel, and stays active to the end of the month you paid for. An Exam Pass lasts 14
-              days, is paid once and doesn&apos;t renew. Payments are handled by Dodo Payments, the seller of record.
+              days, is paid once and doesn&apos;t renew. Payments are handled by Dodo Payments, the merchant of record. Purchases are
+              non-refundable except where the law requires it: see the{" "}
+              <Link href="/refund" className="underline underline-offset-4">
+                Refund and Cancellation Policy
+              </Link>
+              .
             </>,
             <>
               A tool on your computer is reached through Confu&apos;s bridge, which runs on that computer only. Confu sends it the

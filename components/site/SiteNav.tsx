@@ -17,6 +17,11 @@ const FOOTER_LINKS = [
   { href: "/roadmaps", label: "Roadmaps" },
   { href: "/changelog", label: "What's new" },
   { href: SITE.repo, label: "GitHub" },
+  { href: "/pricing", label: "Pricing" },
+  { href: "/privacy", label: "Privacy" },
+  { href: "/terms", label: "Terms" },
+  { href: "/refund", label: "Refund Policy" },
+  { href: "/contact", label: "Contact" },
 ];
 
 type NavLink = { href: string; label: string };
@@ -118,12 +123,6 @@ export function SiteFooter() {
               {l.label}
             </Link>
           ))}
-          <Link href="/privacy" className="hover:text-ink">
-            Privacy
-          </Link>
-          <Link href="/terms" className="hover:text-ink">
-            Terms
-          </Link>
         </div>
       </div>
     </footer>

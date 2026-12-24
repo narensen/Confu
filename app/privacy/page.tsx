@@ -15,7 +15,7 @@ export default function PrivacyPage() {
     <LegalPage
       eyebrow="Privacy"
       title="Privacy Policy"
-      updated="November 1, 2026"
+      updated="December 25, 2026"
       summary={
         <Bullets
           items={[
@@ -28,7 +28,7 @@ export default function PrivacyPage() {
               <b>Google Drive:</b> Confu only sees the files you pick (or ask it to convert), only to bring them into your
               sessions. We never sell Google data, use it for ads, or train AI on it.
             </>,
-            <>If you buy Hosted Pro, Dodo Payments takes the payment. Confu never sees your card or UPI details, only what you bought and until when.</>,
+            <>If you buy Confu Pro, Dodo Payments takes the payment. Confu never sees your card or UPI details, only what you bought and until when.</>,
             <>Nothing you make is public unless you choose to share it (a study pack, a Wrapped page, a sitting card, a miss map, a crib, a reading list, a library hour, or a section page), and you can take it down any time.</>,
             <>We don&apos;t sell your data, show ads, or use tracking or analytics cookies, and we don&apos;t train AI models on your material.</>,
           ]}
@@ -54,6 +54,10 @@ export default function PrivacyPage() {
             </>,
             <>
               <b>Your Groq API key</b>, if you add one (see below).
+            </>,
+            <>
+              <b>School due dates</b>, if you add them: the names, classes and dates of your work, what you&apos;ve ticked off,
+              and any calendar link you connect, which we open again to keep the dates current. Only you can see them.
             </>,
             <>
               <b>Paper details:</b> for research papers in your sessions, their public identifiers (DOI, arXiv and OpenAlex
@@ -94,6 +98,11 @@ export default function PrivacyPage() {
             </>,
           ]}
         />
+        <p>
+          If you connect Google Classroom, Confu reads your classes, the work set in them and whether you&apos;ve handed it in. It
+          can&apos;t change anything there. Your browser reads it directly, and we store only each piece of work&apos;s name, class,
+          due date, link and whether it&apos;s done.
+        </p>
         <p>What happens with Drive files:</p>
         <Bullets
           items={[
@@ -303,7 +312,7 @@ export default function PrivacyPage() {
               provider&apos;s own privacy policy applies. Confu&apos;s servers never see that tool&apos;s login.
             </>,
             <>
-              <b>Dodo Payments</b>: sells Hosted Pro, only if you buy it. It gets your name, email and an account number so we know
+              <b>Dodo Payments</b>: sells Confu Pro, only if you buy it. It gets your name, email and an account number so we know
               who paid.
             </>,
             <>

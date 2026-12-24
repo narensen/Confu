@@ -16,9 +16,10 @@ import { STATUS_LABEL, type PaperStatus } from "@/lib/paper";
 import { setLibrarySort, togglePinnedSession, useLibrarySort, usePinnedSessions, type LibrarySort } from "@/lib/prefs";
 import { formatMinutes } from "@/lib/schedule";
 import type { SessionKind } from "@/lib/types";
-import { useReviewsDue } from "@/lib/use-reviews-due";
+import type { School } from "@/lib/school/store";
 import { useToday } from "@/lib/use-today";
 import { SessionActions } from "./SessionActions";
+import { dueLabel, WeekCard } from "./WeekCard";
 import { DoorCardLauncher } from "./DoorCardDialog";
 import { LibraryMore } from "./LibraryMore";
 import { NewSessionLauncher } from "./NewSessionLauncher";
@@ -78,17 +79,7 @@ const deadlineOf = (s: LibrarySession) => s.study?.deadline ?? s.exam?.examDate 
 
 const resumeHref = (s: LibrarySession) => `/session/${s.id}${s.resume ? `?doc=${s.resume.docId}` : ""}`;
 
-function dueLabel(due: string, today: string | null) {
-  if (!today) return null;
-  const days = daysUntil(due, today);
-  if (days === null) return null;
-  if (days < 0) return `${-days} day${days === -1 ? "" : "s"} overdue`;
-  if (days === 0) return "due today";
-  if (days === 1) return "due tomorrow";
-  return `due in ${days} days`;
-}
-
-export function Library({ name, sessions: all, needsKey = false }: { name: string | null; sessions: LibrarySession[]; needsKey?: boolean }) {
+export function Library({ name, sessions: all, school, needsKey = false }: { name: string | null; sessions: LibrarySession[]; school: School | null; needsKey?: boolean }) {
   // Archived sessions are kept (streak included) but sit apart, at the bottom.
   const sessions = useMemo(() => all.filter((s) => !s.archived), [all]);
   const archived = useMemo(() => all.filter((s) => s.archived), [all]);
@@ -224,16 +215,16 @@ export function Library({ name, sessions: all, needsKey = false }: { name: strin
         </OnceTip>
       )}
 
-      {/* Today: where you left off, beside what's due (across every session) and your streak. */}
+      {/* Where you left off, beside what's due this week (across every session, and from school) and your streak. */}
       {sessions.length > 0 && recent ? (
-        // Phones: Continue, Today, then the streak. Wide: Continue with the
-        // streak under it, and Today down the right.
-        <section aria-label="Today" className="mt-8 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        // Phones: Continue, This week, then the streak. Wide: Continue with the
+        // streak under it, and This week down the right.
+        <section aria-label="Now" className="mt-8 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 lg:col-start-1 lg:row-start-1">
             <ContinueCard s={recent} today={today} />
           </div>
           <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
-            <TodayCard sessions={sessions} today={today} />
+            <WeekCard sessions={sessions} today={today} school={school} />
           </div>
           <div className="min-w-0 empty:hidden lg:col-start-1 lg:row-start-2 [&>section]:mt-0">
             <StudyStreak />
@@ -241,7 +232,7 @@ export function Library({ name, sessions: all, needsKey = false }: { name: strin
         </section>
       ) : (
         <div className="mt-8 grid gap-4 empty:hidden lg:grid-cols-2">
-          <ReviewDue compact />
+          {school ? <WeekCard sessions={sessions} today={today} school={school} /> : <ReviewDue compact />}
           <StudyStreak compact />
         </div>
       )}
@@ -470,91 +461,6 @@ function ContinueCard({ s, today }: { s: LibrarySession; today: string | null })
         </span>
       </div>
     </Link>
-  );
-}
-
-type TodayItem = { key: string; href: string; title: string; meta: string; tone: "review" | "late" | "due" | "exam" };
-
-// What's due today, across every session: reviews, plan topics due today or
-// behind, and exams in the next two weeks. Each one opens where it's done.
-function TodayCard({ sessions, today }: { sessions: LibrarySession[]; today: string | null }) {
-  const due = useReviewsDue();
-  if (!today) return <div className="skeleton h-40 rounded-2xl border border-line" />;
-
-  const items: TodayItem[] = [];
-  if (due)
-    items.push({
-      key: "reviews",
-      href: "/review",
-      title: `${due} review${due === 1 ? "" : "s"} due`,
-      meta: `About ${Math.max(1, Math.round(due * 0.75))} min, before you forget them`,
-      tone: "review",
-    });
-  const topics: TodayItem[] = [];
-  for (const s of sessions) {
-    for (const t of s.study?.open ?? []) {
-      if (t.due > today) continue;
-      topics.push({
-        key: t.id,
-        href: `/session/${s.id}${t.docId ? `?doc=${t.docId}` : ""}`,
-        title: t.title,
-        meta: `${s.title} · ${dueLabel(t.due, today)}${t.pages ? ` · ${t.pages}` : ""}`,
-        tone: t.due < today ? "late" : "due",
-      });
-    }
-  }
-  // Due today before what's behind, so today's work isn't buried.
-  topics.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "due" ? -1 : 1));
-  items.push(...topics);
-  for (const s of sessions) {
-    const days = s.kind === "exam" ? daysUntil(s.exam?.examDate ?? null, today) : null;
-    if (days === null || days < 0 || days > 14) continue;
-    const sheets = s.exam?.sheetsBuilt ?? 0;
-    const formulas = s.exam?.formulaCount ?? 0;
-    const sub = sheets > 0 ? `${sheets}/${s.docs.length} cram sheets${formulas ? ` · ${formulas} formulas` : ""}` : "cram sheet & recall mask";
-    items.push({
-      key: `exam-${s.id}`,
-      href: `/session/${s.id}`,
-      title: countdownLabel(days),
-      meta: `${s.title} · ${sub}`,
-      tone: "exam",
-    });
-  }
-
-  const SHOW = 4;
-  return (
-    <section aria-labelledby="today-title" className="animate-enter rounded-2xl border border-ink bg-panel p-5">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 id="today-title" className="font-serif text-xl">
-          Today
-        </h2>
-        {items.length > 0 && <span className="font-mono text-xs text-muted">{items.length} to do</span>}
-      </div>
-      {items.length === 0 ? (
-        <p className="mt-2 text-sm leading-relaxed text-muted">Nothing due today. You&apos;re on track: pick up where you left off, or start something new.</p>
-      ) : (
-        <ul className="mt-3 space-y-1">
-          {items.slice(0, SHOW).map((it) => (
-            <li key={it.key}>
-              <Link href={it.href} className="group -mx-2 flex items-start gap-3 rounded-lg px-2 py-2 transition hover:bg-paper">
-                <span
-                  aria-hidden
-                  className={`mt-1.5 size-2 shrink-0 rounded-full ${it.tone === "review" ? "bg-brand" : it.tone === "late" ? "bg-danger" : it.tone === "exam" ? "bg-warn" : "bg-ink"}`}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{it.title}</span>
-                  <span className="block truncate text-xs text-muted">{it.meta}</span>
-                </span>
-                <span aria-hidden className="mt-0.5 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink">
-                  →
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {items.length > SHOW && <p className="mt-1 text-xs text-muted">And {items.length - SHOW} more in your sessions.</p>}
-    </section>
   );
 }
 

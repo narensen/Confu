@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type FocusEvent } from "react";
 import type { Section, Tab } from "./TutorPanel";
 
 // The frame around the reader: the tutor's side (left), the tool bar
@@ -120,19 +120,9 @@ const REACH = 88; // px from the edge that bring it out
 const BAND = 170; // px above and below its middle that count
 const LINGER = 450; // ms it waits before tucking away again
 
-export function ToolDock({
-  sections,
-  active,
-  offset,
-  hidden = false,
-  onPick,
-}: {
-  sections: Section[];
-  active: Tab | null;
-  offset: number; // the open tool's width: the bar sits at its edge
-  hidden?: boolean; // the tutor across the whole screen
-  onPick: (id: Section["id"]) => void;
-}) {
+// When an edge bar should be out: the pointer is near or on it, it has focus,
+// it's peeking, or there's no pointer to follow. Shared by both edges.
+function useEdgeBar(side: "left" | "right") {
   const edge = useRef<HTMLDivElement>(null);
   const canHover = useSyncExternalStore(subscribeHover, () => window.matchMedia(HOVER).matches, () => true);
   const [near, setNear] = useState(false);
@@ -158,7 +148,8 @@ export function ToolDock({
       frame = 0;
       const box = edge.current?.getBoundingClientRect();
       if (!box) return;
-      const close = x <= box.right && box.right - x < REACH && y >= box.top && y <= box.bottom && Math.abs(y - (box.top + box.height / 2)) < BAND;
+      const away = side === "right" ? box.right - x : x - box.left;
+      const close = away >= 0 && away < REACH && y >= box.top && y <= box.bottom && Math.abs(y - (box.top + box.height / 2)) < BAND;
       if (close) {
         window.clearTimeout(linger);
         linger = 0;
@@ -187,9 +178,34 @@ export function ToolDock({
       cancelAnimationFrame(frame);
       window.clearTimeout(linger);
     };
-  }, [canHover]);
+  }, [canHover, side]);
 
-  const shown = !hidden && (active !== null || near || over || focused || peek || !canHover);
+  const bar = {
+    onPointerEnter: () => setOver(true),
+    onPointerLeave: () => setOver(false),
+    onFocus: () => setFocused(true),
+    onBlur: (e: FocusEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+    },
+  };
+  return { edge, bar, out: near || over || focused || peek || !canHover };
+}
+
+export function ToolDock({
+  sections,
+  active,
+  offset,
+  hidden = false,
+  onPick,
+}: {
+  sections: Section[];
+  active: Tab | null;
+  offset: number; // the open tool's width: the bar sits at its edge
+  hidden?: boolean; // the tutor across the whole screen
+  onPick: (id: Section["id"]) => void;
+}) {
+  const { edge, bar, out } = useEdgeBar("right");
+  const shown = !hidden && (active !== null || out);
 
   return (
     <div
@@ -205,10 +221,7 @@ export function ToolDock({
       />
       <nav
         aria-label="Session tools"
-        onPointerEnter={() => setOver(true)}
-        onPointerLeave={() => setOver(false)}
-        onFocus={() => setFocused(true)}
-        onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocused(false)}
+        {...bar}
         className={`mr-2.5 flex origin-right flex-col gap-0.5 rounded-2xl border border-ink/15 bg-panel p-1 shadow-hard-sm transition-[translate,scale,opacity] duration-300 ease-fluid motion-reduce:transition-none ${
           shown ? "pointer-events-auto translate-x-0 scale-100 opacity-100" : "translate-x-3 scale-95 opacity-0"
         }`}
@@ -249,24 +262,44 @@ export function ToolDock({
   );
 }
 
-// Left edge, when the tutor is folded: a narrow strip that still says what
-// it is (its icon and "Tutor", on end), so the reader isn't squeezed and the
-// tutor is one click away. A dot while it's answering.
+// Left edge, when the tutor is folded: the right bar's twin, with one button.
+// It floats over the reader, so it takes no room, and tucks away the same way.
+// It stays out, with a dot, while the tutor is answering.
 export function TutorRail({ busy, onOpen }: { busy: boolean; onOpen: () => void }) {
+  const { edge, bar, out } = useEdgeBar("left");
+  const shown = busy || out;
   return (
-    <nav aria-label="Tutor" className="flex w-10 shrink-0 flex-col items-center border-r border-ink bg-panel pt-2">
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={busy ? "Show the tutor (answering)" : "Show the tutor"}
-        title="Show the tutor (t, or Ctrl+\)"
-        className="relative flex flex-col items-center gap-2 rounded-lg px-1.5 py-2.5 text-ink transition hover:bg-paper"
+    <div ref={edge} className="pointer-events-none absolute inset-y-0 left-0 z-30 flex w-14 items-center justify-start">
+      <span
+        aria-hidden
+        className={`absolute left-1 h-9 w-1 rounded-full bg-ink/20 transition-opacity duration-300 ${shown ? "opacity-0" : "opacity-100 delay-150"}`}
+      />
+      <nav
+        aria-label="Tutor"
+        {...bar}
+        className={`ml-2.5 flex origin-left flex-col rounded-2xl border border-ink/15 bg-panel p-1 shadow-hard-sm transition-[translate,scale,opacity] duration-300 ease-fluid motion-reduce:transition-none ${
+          shown ? "pointer-events-auto translate-x-0 scale-100 opacity-100" : "-translate-x-3 scale-95 opacity-0"
+        }`}
       >
-        <Icon name="chat" size={18} />
-        <span className="rotate-180 text-xs font-medium tracking-wide [writing-mode:vertical-rl]">Tutor</span>
-        {busy && <span aria-hidden className="absolute top-1.5 right-1 size-2 animate-pulse rounded-full border border-ink bg-brand" />}
-      </button>
-    </nav>
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={busy ? "Show the tutor (answering)" : "Show the tutor"}
+          aria-keyshortcuts="t"
+          className="group/tool relative flex size-9 items-center justify-center rounded-xl text-muted transition-[background-color,color,scale] duration-300 ease-fluid hover:bg-paper hover:text-ink active:scale-95 motion-reduce:transition-none"
+        >
+          <Icon name="chat" size={17} />
+          {busy && <span aria-hidden className="absolute top-1 right-1 size-2 animate-pulse rounded-full border border-ink bg-brand motion-reduce:animate-none" />}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-full ml-2.5 flex -translate-x-1 -translate-y-1/2 items-center gap-2 rounded-md bg-ink px-2 py-1 text-xs font-medium whitespace-nowrap text-on-ink opacity-0 transition duration-150 ease-fluid group-hover/tool:translate-x-0 group-hover/tool:opacity-100 group-focus-visible/tool:translate-x-0 group-focus-visible/tool:opacity-100"
+          >
+            Tutor
+            <kbd className="rounded border border-on-ink/25 px-1 font-mono text-[10px] text-on-ink/70">T</kbd>
+          </span>
+        </button>
+      </nav>
+    </div>
   );
 }
 

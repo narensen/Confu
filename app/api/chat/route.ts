@@ -20,6 +20,7 @@ import { PAPER_TOOLS, runPaperTool, type Source } from "@/lib/tutor/tools";
 import { buildSystemPrompt, buildUserInstruction } from "@/lib/tutor/prompts";
 import { TUTOR_ACTIONS, type SavedAnswer } from "@/lib/types";
 import { savedBlock } from "@/lib/tutor/saved";
+import { languageBlock } from "@/lib/tutor/language";
 import { logError } from "@/lib/log";
 
 export const maxDuration = 60;
@@ -165,7 +166,7 @@ export async function POST(request: Request) {
     .filter(Boolean)
     .join(" ");
 
-  const [{ excerpts, figures }, history, keptAnswers] = await Promise.all([
+  const [{ excerpts, figures }, history, keptAnswers, profile] = await Promise.all([
     retrieveContext(supabase, {
       sessionId,
       materials,
@@ -189,6 +190,7 @@ export async function POST(request: Request) {
       .limit(HISTORY_TURNS),
     // Answers the student saved: in context all session. Missing table (before migration 0041): none.
     supabase.from("saved_answers").select("question, answer, created_at").eq("session_id", sessionId).order("created_at", { ascending: false }).limit(12),
+    supabase.from("profiles").select("tutor_language").eq("id", userId).maybeSingle(), // empty before migration 0043
   ]);
   const saved = savedBlock((keptAnswers.data ?? []) as Pick<SavedAnswer, "question" | "answer" | "created_at">[]);
 
@@ -244,7 +246,7 @@ export async function POST(request: Request) {
         citeMode,
         citeFiles,
       });
-  const system = prompt + saved;
+  const system = prompt + saved + languageBlock((profile.data as { tutor_language: string | null } | null)?.tutor_language);
   const examAction = action.startsWith("exam_");
   const baseInstruction =
     ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message, paperLens)) ||

@@ -247,7 +247,7 @@ export const Markdown = memo(function Markdown({
   live?: boolean; // still being written: a diagram waits until it's whole
 }) {
   return (
-    <div className={`${className} min-w-0 max-w-full`}>
+    <div dir="auto" className={`${className} min-w-0 max-w-full`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { strict: "ignore", throwOnError: false }]]}

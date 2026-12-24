@@ -8,6 +8,7 @@ import { paperStatus, type PaperStatus, type PaperXRay } from "@/lib/paper";
 import { createClient } from "@/lib/supabase/server";
 import { docLabel, type SessionKind } from "@/lib/types";
 import { logError } from "@/lib/log";
+import { readSchool } from "@/lib/school/read";
 
 export default function DashboardPage() {
   return (
@@ -168,6 +169,11 @@ async function LibraryLoader() {
     };
   });
 
-  const [key, role] = await Promise.all([getKeyInfo(supabase, user.id, null), getCurrentRole()]);
-  return <Library name={user.name} sessions={sessions} needsKey={!key && !isHosted(role)} />;
+  const [key, role, work] = await Promise.all([
+    getKeyInfo(supabase, user.id, null),
+    getCurrentRole(),
+    supabase.from("profiles").select("school").eq("id", user.id).maybeSingle(), // empty before migration 0043
+  ]);
+  const school = work.data ? readSchool((work.data as { school: unknown }).school) : null;
+  return <Library name={user.name} sessions={sessions} school={school} needsKey={!key && !isHosted(role)} />;
 }

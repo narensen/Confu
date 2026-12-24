@@ -13,6 +13,9 @@ import { validatePdf } from "@/lib/pdf/upload";
 import { createClient } from "@/lib/supabase/client";
 import type { SessionKind } from "@/lib/types";
 import { reduceMotion } from "@/lib/motion";
+import { saveDraft } from "@/lib/goal-draft";
+import type { SessionStart } from "@/lib/new-session";
+import { updateSchool } from "@/lib/school/store";
 import { useModal } from "@/components/Modal";
 import { KINDS } from "./session-kinds";
 
@@ -20,11 +23,11 @@ gsap.registerPlugin(useGSAP);
 
 // Step one: what kind of session. Step two: its title and files. Loaded when
 // it's first opened (NewSessionLauncher), because of what comes with it.
-export function NewSessionDialog({ initialKind, onClose }: { initialKind: SessionKind | null; onClose: () => void }) {
+export function NewSessionDialog({ initialKind, start = null, onClose }: { initialKind: SessionKind | null; start?: SessionStart | null; onClose: () => void }) {
   const router = useRouter();
   const [kind, setKind] = useState<SessionKind | null>(initialKind);
-  const [title, setTitle] = useState("");
-  const [examDate, setExamDate] = useState("");
+  const [title, setTitle] = useState(start?.title ?? "");
+  const [examDate, setExamDate] = useState(start?.due ?? "");
   const [question, setQuestion] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +123,14 @@ export function NewSessionDialog({ initialKind, onClose }: { initialKind: Sessio
 
       // The session uploads them itself, so the goal can be written meanwhile.
       handOffPdfs(session.id, files);
+      if (start) {
+        if (kind === "study") {
+          const goal = `Finish “${start.title}”${start.course ? ` for ${start.course}` : ""}, due ${start.due}. I want to understand what it asks and do it well.`;
+          saveDraft(session.id, { goal, deadline: start.due, hours: "1", level: "intermediate", paced: true });
+        }
+        // Not worth failing over: the session is made, only its link back is missing.
+        void updateSchool((s) => ({ ...s, items: s.items.map((i) => (i.id === start.schoolId ? { ...i, sessionId: session.id } : i)) })).catch(() => {});
+      }
       // The dashboard stays mounted (hidden) while the session is open, so
       // close the dialog now, or it's still there, "Creating…", on the way back.
       // Refresh first so the library lists the new session when you return.

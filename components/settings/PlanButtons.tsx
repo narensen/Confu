@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "@/components/dialogs";
 import { buttonClass, ghostButtonClass } from "@/components/ui";
@@ -42,6 +43,12 @@ export function UpgradeButtons({ currency: detected, stacked = false }: { curren
         <button type="button" onClick={() => setCurrency(currency === "INR" ? "USD" : "INR")} className="underline underline-offset-2 hover:text-ink">
           {currency === "INR" ? "Pay in dollars instead" : "In India? Pay in rupees with UPI"}
         </button>
+      </p>
+      <p className="mt-1 text-xs text-muted">
+        No refunds, except where the law requires it.{" "}
+        <Link href="/refund" target="_blank" className="underline underline-offset-2 hover:text-ink">
+          Refund policy
+        </Link>
       </p>
     </div>
   );

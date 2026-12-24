@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { buttonClass, ghostButtonClass, inputClass, labelClass, Button, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";
+import { clearDraft, readDraft, saveDraft } from "@/lib/goal-draft";
 import { deadlineFor, hoursADayFor, type PaceEstimate } from "@/lib/pace";
 import { addDays, toISODate } from "@/lib/schedule";
 import type { Level, StudyPlan } from "@/lib/types";
@@ -100,24 +101,6 @@ function withMaterials(goal: string, materials?: string | null) {
   return `${goal.trimEnd()}\n\n### Materials\n${extra}`;
 }
 
-type Draft = { goal: string; materials?: string; deadline: string; hours: string; level: Level };
-const draftKey = (sessionId: string) => `confu:goal-draft:${sessionId}`;
-
-function readDraft(sessionId: string): Draft | null {
-  try {
-    const raw = localStorage.getItem(draftKey(sessionId));
-    return raw ? (JSON.parse(raw) as Draft) : null;
-  } catch {
-    return null;
-  }
-}
-
-function clearDraft(sessionId: string) {
-  try {
-    localStorage.removeItem(draftKey(sessionId));
-  } catch {}
-}
-
 type Props = {
   sessionId: string;
   docTitles: string[];
@@ -158,7 +141,7 @@ function GoalForm({ sessionId, docTitles, existing, draftGoal, setup, onCreated,
   // Optional: left closed, the plan is sized to the goal at about an hour a
   // day, and the pace is tuned afterwards from the Plan tab (Custom pace).
   // A re-plan starts open, keeping the deadline the student already has.
-  const [paceOpen, setPaceOpen] = useState(Boolean(existing));
+  const [paceOpen, setPaceOpen] = useState(Boolean(existing || saved?.paced));
   const [estimating, setEstimating] = useState(() => restore && paceOpen && written.length >= ESTIMATE_FROM); // a goal already there is estimated on open
   const anchor = useRef<"hours" | "deadline">(existing || saved ? "deadline" : "hours");
   const asked = useRef({ n: 0, goal: "", level: "" });
@@ -221,14 +204,9 @@ function GoalForm({ sessionId, docTitles, existing, draftGoal, setup, onCreated,
   // Keep what's typed, so leaving the tab (or the page) doesn't lose it.
   useEffect(() => {
     if (!restore) return; // the server-render pass would wipe the real draft
-    try {
-      if (goal.trim() === base.trim()) {
-        localStorage.removeItem(draftKey(sessionId));
-      } else {
-        localStorage.setItem(draftKey(sessionId), JSON.stringify({ goal, deadline, hours, level } satisfies Draft));
-      }
-    } catch {}
-  }, [restore, sessionId, goal, base, deadline, hours, level]);
+    if (goal.trim() === base.trim()) clearDraft(sessionId);
+    else saveDraft(sessionId, { goal, deadline, hours, level, paced: paceOpen });
+  }, [restore, sessionId, goal, base, deadline, hours, level, paceOpen]);
 
   useEffect(() => {
     if (!building) return;

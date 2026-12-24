@@ -30,13 +30,14 @@ export default function SettingsPage() {
 async function SettingsContent() {
   const user = await requireUser();
   const supabase = await createClient();
-  const [role, account, overrides, auth, offer, plan] = await Promise.all([
+  const [role, account, overrides, auth, offer, plan, language] = await Promise.all([
     getCurrentRole(),
     getKeyInfo(supabase, user.id, null),
     supabase.from("groq_keys").select("id, session_id, last4, study_sessions(title)").eq("user_id", user.id).not("session_id", "is", null),
     supabase.auth.getUser(),
     billingOffer(),
     supabase.from("profiles").select("role, pro_until, dodo_customer_id").eq("id", user.id).maybeSingle(), // empty before migration 0042
+    supabase.from("profiles").select("tutor_language").eq("id", user.id).maybeSingle(), // empty before migration 0043
   ]);
   const owner = isOwner(role);
   const me = auth.data.user;
@@ -76,6 +77,7 @@ async function SettingsContent() {
       lastSignInAt={me?.last_sign_in_at ?? null}
       providers={(me?.app_metadata?.providers as string[] | undefined) ?? [me?.app_metadata?.provider ?? "email"]}
       account={account}
+      language={language.data ? ((language.data as { tutor_language: string | null }).tutor_language ?? "") : null}
       sessionKeys={sessionKeys}
       usageKeys={usageKeys}
     />

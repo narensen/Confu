@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { after } from "next/server";
 import { Suspense } from "react";
 import { CopyButton } from "@/components/packs/CopyButton";
+import { ShareToClass } from "@/components/site/ShareToClass";
 import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { getUser } from "@/lib/dal";
@@ -155,6 +156,7 @@ async function PackBody({ params }: { params: PageProps<"/p/[slug]">["params"] }
                 next={`/p/${pack.slug}`}
               />
             </div>
+            <ShareToClass path={course ? `/c/${course}` : `/p/${pack.slug}`} title={pack.title} />
           </aside>
         </div>
       </section>

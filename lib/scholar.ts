@@ -747,21 +747,22 @@ async function assertPublic(url: URL) {
   if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) throw new Error("That address isn't allowed.");
 }
 
-// Fetch a PDF from a public URL: http(s) only, public addresses only (checked
-// on every redirect), size-capped, and verified to really be a PDF.
-export async function fetchPublicPdf(raw: string): Promise<Uint8Array> {
+// Fetch a public URL: http(s) only, public addresses only (checked on every
+// redirect), and size-capped.
+async function fetchPublic(raw: string, opts: { accept: string; what: string; maxBytes: number; timeout: number }): Promise<Uint8Array> {
+  const tooBig = `The ${opts.what} is larger than ${Math.round(opts.maxBytes / 1024 / 1024)} MB.`;
   let url = new URL(raw);
   for (let hop = 0; hop < 5; hop++) {
     await assertPublic(url);
-    const res = await fetch(url, { redirect: "manual", headers: { "User-Agent": UA, Accept: "application/pdf" }, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(url, { redirect: "manual", headers: { "User-Agent": UA, Accept: opts.accept }, signal: AbortSignal.timeout(opts.timeout) });
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers.get("location");
       if (!next) break;
       url = new URL(next, url);
       continue;
     }
-    if (!res.ok || !res.body) throw new Error(`The PDF link returned ${res.status}.`);
-    if (Number(res.headers.get("content-length") ?? 0) > MAX_PDF_BYTES) throw new Error("The PDF is larger than 50 MB.");
+    if (!res.ok || !res.body) throw new Error(`The ${opts.what} link returned ${res.status}.`);
+    if (Number(res.headers.get("content-length") ?? 0) > opts.maxBytes) throw new Error(tooBig);
 
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -770,9 +771,9 @@ export async function fetchPublicPdf(raw: string): Promise<Uint8Array> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_PDF_BYTES) {
+      if (size > opts.maxBytes) {
         await reader.cancel();
-        throw new Error("The PDF is larger than 50 MB.");
+        throw new Error(tooBig);
       }
       chunks.push(value);
     }
@@ -782,10 +783,24 @@ export async function fetchPublicPdf(raw: string): Promise<Uint8Array> {
       bytes.set(c, offset);
       offset += c.byteLength;
     }
-    if (String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") throw new Error("That link didn't return a PDF (it may be behind a paywall).");
     return bytes;
   }
   throw new Error("Too many redirects.");
+}
+
+// A PDF, verified to really be one.
+export async function fetchPublicPdf(raw: string): Promise<Uint8Array> {
+  const bytes = await fetchPublic(raw, { accept: "application/pdf", what: "PDF", maxBytes: MAX_PDF_BYTES, timeout: 30_000 });
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") throw new Error("That link didn't return a PDF (it may be behind a paywall).");
+  return bytes;
+}
+
+// A calendar (.ics), verified to really be one, so this can't be used to read other pages.
+export async function fetchPublicCalendar(raw: string): Promise<string> {
+  const bytes = await fetchPublic(raw, { accept: "text/calendar, text/plain;q=0.5", what: "calendar", maxBytes: 3 * 1024 * 1024, timeout: 15_000 });
+  const text = new TextDecoder().decode(bytes);
+  if (!/^\s*BEGIN:VCALENDAR/i.test(text)) throw new Error("That link isn't a calendar. Look for a link ending in .ics, or one called “Calendar feed” or “Subscribe”.");
+  return text;
 }
 
 // Compact form for the model's tool results.

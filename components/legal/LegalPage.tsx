@@ -7,13 +7,15 @@ export function LegalPage({
   eyebrow,
   title,
   summary,
-  updated = SITE.policyDate,
+  updated,
+  email = SITE.contactEmail,
   children,
 }: {
   eyebrow: string;
   title: string;
-  summary: ReactNode;
+  summary?: ReactNode;
   updated?: string;
+  email?: string | null; // for questions at the foot; null leaves the line out
   children: ReactNode;
 }) {
   return (
@@ -22,19 +24,23 @@ export function LegalPage({
       <main className="mx-auto w-full max-w-2xl flex-1 px-5 py-12">
         <p className={`${eyebrowClass} animate-enter`}>{eyebrow}</p>
         <h1 className="animate-enter mt-1 font-serif text-4xl tracking-tight">{title}</h1>
-        <p className="mt-2 font-mono text-xs text-muted">Last updated {updated}</p>
-        <div className="animate-enter mt-8 rounded-xl border border-ink bg-panel p-5 shadow-hard-sm">
-          <Eyebrow>In short</Eyebrow>
-          <div className="mt-2 text-sm leading-relaxed">{summary}</div>
-        </div>
+        {updated && <p className="mt-2 font-mono text-xs text-muted">Last updated: {updated}</p>}
+        {summary && (
+          <div className="animate-enter mt-8 rounded-xl border border-ink bg-panel p-5 shadow-hard-sm">
+            <Eyebrow>In short</Eyebrow>
+            <div className="mt-2 text-sm leading-relaxed">{summary}</div>
+          </div>
+        )}
         <div className="legal mt-10 space-y-8 text-[0.94rem] leading-relaxed">{children}</div>
-        <p className="mt-12 border-t border-line pt-6 text-sm text-muted">
-          Questions? Email{" "}
-          <a href={`mailto:${SITE.contactEmail}`} className="text-ink underline underline-offset-4">
-            {SITE.contactEmail}
-          </a>
-          .
-        </p>
+        {email && (
+          <p className="mt-12 border-t border-line pt-6 text-sm text-muted">
+            Questions? Email{" "}
+            <a href={`mailto:${email}`} className="text-ink underline underline-offset-4">
+              {email}
+            </a>
+            .
+          </p>
+        )}
       </main>
       <SiteFooter />
     </div>

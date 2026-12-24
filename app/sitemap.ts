@@ -14,7 +14,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/packs", 0.6),
     page("/roadmaps", 0.6),
     page("/changelog", 0.5),
+    page("/pricing", 0.6),
+    page("/contact", 0.4),
     page("/privacy", 0.3),
+    page("/refund", 0.3),
     page("/terms", 0.3),
   ];
 }
