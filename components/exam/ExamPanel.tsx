@@ -1,6 +1,7 @@
 "use client";
 
 import katex from "katex";
+import "katex/dist/katex.min.css";
 import { useEffect, useMemo, useState } from "react";
 import { buttonClass, ghostButtonClass, inputClass, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS, notifyAiUsed, readAiError } from "@/lib/ai-errors";

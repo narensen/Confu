@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { openFeedback } from "@/components/Feedback";
-import { openNewSession } from "@/components/dashboard/NewSessionDialog";
+import { openNewSession } from "@/lib/new-session";
 import { OPEN_PALETTE_EVENT, openPalette, usePageCommands } from "@/lib/commands";
 import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/telemetry";
@@ -129,6 +129,9 @@ function Palette({ onClose }: { onClose: () => void }) {
       { id: "p-spaces", group: "Places", label: "Spaces", hint: "Subjects and private groups", run: go("/spaces") },
       { id: "p-rooms", group: "Places", label: "Study rooms", hint: "A shared focus timer", run: go("/rooms") },
       { id: "p-friends", group: "Places", label: "Friends", run: go("/friends") },
+      { id: "p-templates", group: "Places", label: "Templates", hint: "Goals with free sources, for every major", run: go("/templates") },
+      { id: "p-packs", group: "Places", label: "Study packs", hint: "Sessions other people shared", run: go("/packs") },
+      { id: "p-roadmaps", group: "Places", label: "Roadmaps", hint: "Study plans shared as a path", run: go("/roadmaps") },
       { id: "p-map", group: "Places", label: "Literature map", hint: "Every paper across your sessions", run: go("/map") },
       { id: "p-month", group: "Places", label: "Your month", run: go("/wrapped") },
       { id: "p-settings", group: "Places", label: "Settings", run: go("/settings") },

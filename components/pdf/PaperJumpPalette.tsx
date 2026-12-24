@@ -1,6 +1,7 @@
 "use client";
 
 import katex from "katex";
+import "katex/dist/katex.min.css";
 import { LENS } from "@/lib/discipline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExamSheet } from "@/lib/exam";

@@ -9,4 +9,6 @@ export const MOTION_KEY = "confu:motion";
 export const HEAD_SCRIPT = [
   `try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`,
   `try{if(localStorage.getItem("${MOTION_KEY}")==="reduce")document.documentElement.dataset.motion="reduce"}catch(e){}`,
+  // Someone probably signed in (Supabase's cookie): only used to pick what a public page's bar shows first.
+  `try{if(/(?:^|; )sb-[^=]+-auth-token/.test(document.cookie))document.documentElement.dataset.member=""}catch(e){}`,
 ].join(";");

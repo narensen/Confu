@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { createClient as createAnon } from "@supabase/supabase-js";
-import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
-import { eyebrowClass, Eyebrow } from "@/components/ui";
+import { DiscoverPage } from "@/components/site/DiscoverPage";
+import { eyebrowClass } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Roadmaps — Confu",
@@ -27,35 +27,28 @@ const SLUG = /^[a-z0-9-]{1,80}$/i;
 
 export default function RoadmapsPage() {
   return (
-    <div className="flex min-h-dvh flex-col bg-paper">
-      <SiteNav />
-      <main className="flex-1">
-        <section className="border-b border-ink">
-          <div className="mx-auto max-w-6xl px-6 pt-16 pb-12">
-            <Eyebrow>Roadmaps</Eyebrow>
-            <h1 className="mt-3 max-w-3xl font-serif text-5xl leading-[1.05] tracking-tight">A session, shared as a path.</h1>
-            <p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted">
-              A roadmap is a study plan someone already walked: the phases, the sources, and how the days were split. Copy it and the plan starts from today, with your own files.
-            </p>
-            <p className="mt-4 text-sm text-muted">
-              Share yours from any session: press <span className="font-medium text-ink">Share</span>, then turn on roadmap. It&apos;s the same page as a{" "}
-              <Link href="/packs" className="font-medium text-ink underline underline-offset-4">
-                study pack
-              </Link>
-              .
-            </p>
-          </div>
-        </section>
-        <section>
-          <div className="mx-auto max-w-6xl px-6 py-12">
-            <Suspense fallback={<div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-44 rounded-2xl" />)}</div>}>
-              <Gallery />
-            </Suspense>
-          </div>
-        </section>
-      </main>
-      <SiteFooter />
-    </div>
+    <DiscoverPage
+      current="/roadmaps"
+      eyebrow="Roadmaps"
+      title="A session, shared as a path."
+      intro={
+        <>
+          <p>
+            A roadmap is a study plan someone already walked: the phases, the sources, and how the days were split. Copy it and the plan starts from today,
+            with your own files.
+          </p>
+          <p className="text-sm">
+            Share yours from any session: press <span className="font-medium text-ink">Share</span>, then turn on roadmap.
+          </p>
+        </>
+      }
+    >
+      <div className="mt-8">
+        <Suspense fallback={<div className="grid gap-4 md:grid-cols-3">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-44 rounded-2xl" />)}</div>}>
+          <Gallery />
+        </Suspense>
+      </div>
+    </DiscoverPage>
   );
 }
 

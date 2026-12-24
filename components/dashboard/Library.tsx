@@ -21,7 +21,9 @@ import { useToday } from "@/lib/use-today";
 import { SessionActions } from "./SessionActions";
 import { DoorCardLauncher } from "./DoorCardDialog";
 import { LibraryMore } from "./LibraryMore";
-import { KINDS, NewSessionLauncher, openNewSession } from "./NewSessionDialog";
+import { NewSessionLauncher } from "./NewSessionLauncher";
+import { KINDS } from "./session-kinds";
+import { openNewSession } from "@/lib/new-session";
 import { reduceMotion } from "@/lib/motion";
 
 gsap.registerPlugin(useGSAP, Flip);
@@ -218,7 +220,7 @@ export function Library({ name, sessions: all, needsKey = false }: { name: strin
 
       {needsKey && sessions.length > 0 && (
         <OnceTip id="key" className="mt-6 rounded-xl border border-ink">
-          Add a Groq key before you ask the tutor: Settings, then API key. Or allow Claude, ChatGPT, Gemini or Grok on this computer. There isn&apos;t a stack of free prompts to use up first.
+          The tutor can run free in your browser, with no key. For faster answers, add a Groq key in Settings, or allow Claude, ChatGPT, Gemini or Grok on this computer.
         </OnceTip>
       )}
 

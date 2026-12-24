@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "@/components/dialogs";
-import { createClient } from "@/lib/supabase/client";
 import { routeOf, track } from "@/lib/telemetry";
 import { useModal } from "@/components/Modal";
 
@@ -56,7 +55,14 @@ export function FeedbackHost() {
     if (!message.trim() || sending) return;
     setSending(true);
     setError(null);
-    const { error: err } = await createClient()
+    // Mounted on every page, public ones too: the database client comes when it's used.
+    const client = await import("@/lib/supabase/client").catch(() => null);
+    if (!client) {
+      setSending(false);
+      setError("Couldn't send that. Check your connection and try again.");
+      return;
+    }
+    const { error: err } = await client.createClient()
       .from("feedback")
       .insert({ kind, message: message.trim().slice(0, 4000), path: routeOf(location.pathname), user_agent: navigator.userAgent.slice(0, 300) });
     setSending(false);

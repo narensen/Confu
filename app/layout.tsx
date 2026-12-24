@@ -1,6 +1,5 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
-import "katex/dist/katex.min.css";
 import { Suspense } from "react";
 import "./globals.css";
 import { SITE } from "@/lib/site";

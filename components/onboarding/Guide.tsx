@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { useModal } from "@/components/Modal";
 import { Button } from "@/components/ui";
 import { TrySample } from "@/components/dashboard/TrySample";
-import { openNewSession } from "@/components/dashboard/NewSessionDialog";
+import { openNewSession } from "@/lib/new-session";
 import { completeOnboarding } from "./actions";
 
 // Per account: a new account on a browser where someone else saw the welcome
@@ -90,7 +90,7 @@ export function Guide({ userId, firstTime, needsKey }: { userId: string; firstTi
         </p>
         {needsKey && (
           <p className="mt-3 text-sm leading-relaxed">
-            Add a Groq key in Settings before the first question, or allow Claude, ChatGPT, Gemini or Grok on this computer. There isn&apos;t a stack of free prompts to use up first.
+            The tutor can run free in your browser, with no key. For faster answers, add a Groq key in Settings, or allow Claude, ChatGPT, Gemini or Grok on this computer.
           </p>
         )}
         <div className="mt-6 flex flex-wrap items-center gap-2">

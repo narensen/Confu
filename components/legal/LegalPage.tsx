@@ -1,6 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { Logo } from "@/components/AppHeader";
+import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { SITE } from "@/lib/site";
 
@@ -19,19 +18,7 @@ export function LegalPage({
 }) {
   return (
     <div className="flex min-h-dvh flex-col bg-paper">
-      <nav className="flex items-center justify-between border-b border-ink bg-panel px-6 py-4">
-        <Link href="/" className="transition hover:opacity-70">
-          <Logo />
-        </Link>
-        <div className="flex gap-4 text-sm text-muted">
-          <Link href="/privacy" className="hover:text-ink">
-            Privacy
-          </Link>
-          <Link href="/terms" className="hover:text-ink">
-            Terms &amp; disclaimer
-          </Link>
-        </div>
-      </nav>
+      <SiteNav />
       <main className="mx-auto w-full max-w-2xl flex-1 px-5 py-12">
         <p className={`${eyebrowClass} animate-enter`}>{eyebrow}</p>
         <h1 className="animate-enter mt-1 font-serif text-4xl tracking-tight">{title}</h1>
@@ -49,6 +36,7 @@ export function LegalPage({
           .
         </p>
       </main>
+      <SiteFooter />
     </div>
   );
 }

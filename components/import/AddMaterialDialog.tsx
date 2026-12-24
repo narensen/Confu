@@ -15,7 +15,6 @@ import {
   type ZoteroCollection,
   type ZoteroItem,
 } from "@/lib/import/zotero";
-import { boardPhotoPdf } from "@/lib/import/board-pdf";
 import { metaFor, type PaperMeta } from "@/lib/pdf/add-paper";
 import { track } from "@/lib/telemetry";
 import { useModal } from "@/components/Modal";
@@ -762,6 +761,7 @@ function BoardTab({ busy, setBusy, setError, done }: Shared) {
     setError(null);
     setBusy("Reading the photo…");
     try {
+      const { boardPhotoPdf } = await import("@/lib/import/board-pdf");
       const pdf = await boardPhotoPdf(file);
       done([{ file: pdf, title: "Board", meta: { source: "board" } }], "board");
     } catch (err) {

@@ -154,7 +154,7 @@ export default function Home() {
       <Suspense fallback={null}>
         <AccountDeletedNotice />
       </Suspense>
-      <SiteNav />
+      <SiteNav landing />
 
       {/* Hero */}
       <section data-hero-section className="relative overflow-hidden border-b border-ink">

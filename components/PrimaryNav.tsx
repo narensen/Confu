@@ -7,10 +7,11 @@ import { PaletteButton } from "@/components/CommandPalette";
 import { useFriendNotices } from "@/components/friends/FriendsLink";
 import { useReviewsDue } from "@/lib/use-reviews-due";
 
-// The app's three places, beside the logo, with the one you're in marked by
+// The app's four places, beside the logo, with the one you're in marked by
 // a pill that slides from place to place (the header stays mounted between
 // pages: see app/(app)/layout.tsx). Community gathers Threads, Spaces, Rooms
-// and Friends, which have tabs of their own. Phones get the same places in a
+// and Friends; Discover gathers templates, packs and roadmaps. Both have tabs of
+// their own. Phones get the same places in a
 // tab bar at the bottom (MobileTabBar). In a session the header needs its
 // room for the title, so it shows only the Go to… button (SessionNav).
 
@@ -23,6 +24,7 @@ const icon = (d: ReactNode) => (
 );
 
 export const COMMUNITY_PATHS = ["/threads", "/spaces", "/rooms", "/friends"];
+const DISCOVER_PATHS = ["/templates", "/packs", "/roadmaps", "/p/"];
 
 const PLACES: Place[] = [
   {
@@ -47,6 +49,17 @@ const PLACES: Place[] = [
     label: "Community",
     icon: icon(<path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8" />),
     here: (p) => COMMUNITY_PATHS.some((c) => p.startsWith(c)),
+  },
+  {
+    href: "/templates",
+    label: "Discover",
+    icon: icon(
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z" />
+      </>,
+    ),
+    here: (p) => DISCOVER_PATHS.some((c) => p.startsWith(c)),
   },
 ];
 

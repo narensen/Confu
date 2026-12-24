@@ -2,7 +2,6 @@
 
 import { JSON_HEADERS } from "@/lib/ai-errors";
 import type { Block } from "@/lib/import/blocks";
-import { buildPdfFile } from "@/lib/import/build-pdf";
 
 // Turning a YouTube lecture into a PDF, in the browser: the server fetches
 // the transcript, the browser typesets it. Shared by "+ Add material" and by
@@ -43,6 +42,8 @@ export async function lecturePdf(o: { url: string; transcript?: string; title?: 
   }
   const got = (await res.json()) as { title: string; byline: string; sourceUrl?: string; blocks: Block[]; automatic: boolean };
   onStatus(`Typesetting “${got.title}”…`);
+  // The PDF writer is large, so it comes only when there is something to typeset.
+  const { buildPdfFile } = await import("@/lib/import/build-pdf");
   const file = await buildPdfFile({ kind: "YouTube lecture", title: got.title, byline: got.byline, sourceUrl: got.sourceUrl, chapters: [{ title: got.title, blocks: got.blocks }] });
   return { file, title: got.title, sourceUrl: got.sourceUrl ?? null, meta: { source: "youtube", automatic_captions: got.automatic } };
 }

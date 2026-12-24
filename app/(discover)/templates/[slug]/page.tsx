@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { CopyButton } from "@/components/packs/CopyButton";
-import { SiteFooter, SiteNav } from "@/components/site/SiteNav";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { getUser } from "@/lib/dal";
 import { SOURCE_LABEL } from "@/lib/packs";
@@ -41,9 +40,8 @@ export default async function TemplatePage({ params }: PageProps<"/templates/[sl
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-paper">
+    <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <SiteNav />
       <main className="flex-1">
         <section className="border-b border-ink">
           <div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 lg:grid-cols-[minmax(0,1fr)_22rem] lg:py-20">
@@ -142,8 +140,7 @@ export default async function TemplatePage({ params }: PageProps<"/templates/[sl
           </div>
         </section>
       </main>
-      <SiteFooter />
-    </div>
+    </>
   );
 }
 

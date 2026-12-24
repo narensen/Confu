@@ -70,6 +70,8 @@ export function PlanPanel(props: Props) {
   const [editing, setEditing] = useState(false);
   const [showGoal, setShowGoal] = useState(false);
   const [pacing, setPacing] = useState(false);
+  // Phases the student opened or closed; the others follow the topic in focus.
+  const [phaseOpen, setPhaseOpen] = useState<Record<number, boolean>>({});
 
   if (!plan || editing) {
     return (
@@ -95,6 +97,9 @@ export function PlanPanel(props: Props) {
   const pct = status.total ? Math.round((status.completed / status.total) * 100) : 0;
   const phases = plan.phases?.length ? plan.phases : [{ title: "Plan", description: "" }];
   const external = topics.filter((t) => t.source === "external" || !t.document_id).length;
+  const inPhase = (pi: number) => topics.filter((t) => (plan.phases?.length ? t.phase === pi : true));
+  const focusPhase = Math.max(0, phases.findIndex((_, pi) => inPhase(pi).some((t) => t.id === activeTopic?.id)));
+  const behind = !status.onTrack && status.completed < status.total;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -102,44 +107,39 @@ export function PlanPanel(props: Props) {
         Open a topic for the pages and what you should be able to explain. Mark it done when you can.
       </OnceTip>
       {/* Goal */}
-      <section className="animate-enter border-b border-ink px-6 pt-6 pb-5">
+      <section className="animate-enter border-b border-line px-6 pt-6 pb-5">
         <div className="flex items-start justify-between gap-4">
-          <Eyebrow>Your goal</Eyebrow>
-          <button onClick={() => setEditing(true)} className="text-xs text-muted underline-offset-4 transition hover:text-ink hover:underline">
+          <h2 className="font-serif text-[1.65rem] leading-tight tracking-tight">{plan.goal_title || "Study plan"}</h2>
+          <button type="button" onClick={() => setEditing(true)} className="mt-1.5 shrink-0 text-xs text-muted underline-offset-4 transition hover:text-ink hover:underline">
             Edit goal
           </button>
         </div>
-        <h2 className="mt-1.5 font-serif text-[1.65rem] leading-tight tracking-tight">{plan.goal_title || "Study plan"}</h2>
-        {plan.goal_summary && <p className="mt-2 text-sm leading-relaxed text-muted">{plan.goal_summary}</p>}
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-          <span
-            className={`rounded-full border px-2.5 py-0.5 font-medium ${
-              status.onTrack ? "border-ok/50 text-ok" : "border-warn/50 text-warn"
-            }`}
-          >
-            {status.label}
+        <div className="mt-4 flex items-center gap-3">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Topics done" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.completed}>
+            <div className="h-full rounded-full bg-ink transition-[width] duration-700 ease-fluid" style={{ width: `${pct}%` }} />
+          </div>
+          <span className="font-mono text-xs tabular-nums">
+            {status.completed}/{status.total}
           </span>
-          <Meta>Due {formatDate(plan.deadline)}</Meta>
-          <Meta>{status.daysLeft >= 0 ? `${status.daysLeft} days left` : "Past deadline"}</Meta>
-          <Meta>{formatMinutes(plan.minutes_per_day)}/day</Meta>
-          <Meta className="capitalize">{plan.level}</Meta>
-          <button
-            type="button"
-            onClick={() => setPacing(true)}
-            className="ml-auto flex items-center gap-1.5 rounded-full border border-ink px-2.5 py-0.5 font-medium transition hover:bg-ink hover:text-on-ink"
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-              <path d="M5.6 18.4a9 9 0 1 1 12.8 0M12 12l4-4" />
-            </svg>
-            Custom pace
-          </button>
         </div>
+
+        {/* One line for the pace; when it has slipped, the notice below says so instead. */}
+        <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted">
+          {!behind && <span className="font-medium text-ok">{status.label}</span>}
+          {!behind && <span aria-hidden>·</span>}
+          <span title={status.daysLeft >= 0 ? `${status.daysLeft} days left` : undefined}>due {formatDate(plan.deadline)}</span>
+          <span aria-hidden>·</span>
+          <span>{formatMinutes(plan.minutes_per_day)} a day</span>
+          <button type="button" onClick={() => setPacing(true)} className="ml-auto underline-offset-4 transition hover:text-ink hover:underline">
+            Change pace
+          </button>
+        </p>
         {pacing && <CustomPace plan={plan} topics={topics} onApply={props.onRepace} onClose={() => setPacing(false)} />}
         {/* Behind: offer a new pace from today instead of just a red badge. */}
-        {!status.onTrack && status.completed < status.total && (
+        {behind && (
           <div className="animate-enter mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/5 px-4 py-3">
-            <p className="min-w-0 text-sm">
+            <p className="min-w-0 flex-1 basis-48 text-sm">
               <span className="font-medium">
                 {status.daysLeft < 0 ? "Your deadline has passed." : `You're ${status.overdue} ${status.overdue === 1 ? "topic" : "topics"} behind.`}
               </span>{" "}
@@ -155,75 +155,80 @@ export function PlanPanel(props: Props) {
           </div>
         )}
 
-        <div className="mt-4 flex items-center gap-3">
-          <div className="h-2 flex-1 overflow-hidden rounded-full border border-ink bg-panel">
-            <div className="h-full bg-ink transition-[width] duration-700 ease-fluid" style={{ width: `${pct}%` }} />
-          </div>
-          <span className="font-mono text-xs tabular-nums">
-            {status.completed}/{status.total}
-          </span>
-        </div>
-
+        {/* Everything about the goal that isn't needed to pick the next topic. */}
         <button
+          type="button"
           onClick={() => setShowGoal((v) => !v)}
           aria-expanded={showGoal}
+          aria-controls="plan-about"
           className="mt-4 flex items-center gap-1.5 text-xs font-medium transition hover:opacity-70"
         >
           <Chevron open={showGoal} />
-          {showGoal ? "Hide full goal" : "Read full goal"}
+          About this plan
         </button>
-        <div className="disclosure" data-open={showGoal}>
+        <div id="plan-about" className="disclosure" data-open={showGoal} inert={!showGoal}>
           <div>
-            <div className="mt-3 rounded-lg border border-line bg-paper p-4">
-              <Markdown content={plan.goal} className="prose-tutor prose-compact" />
-              {plan.materials && (
-                <div className="mt-4 border-t border-line pt-3">
-                  <Eyebrow>Other materials</Eyebrow>
-                  <p className="mt-1 text-sm whitespace-pre-line">{plan.materials}</p>
-                </div>
-              )}
+            <div className="space-y-4 pt-3 text-sm leading-relaxed">
+              {plan.goal_summary && <p>{plan.goal_summary}</p>}
+              {plan.overview && <p className="text-muted">{plan.overview}</p>}
+              <div className="rounded-lg border border-line bg-paper p-4">
+                <Eyebrow>Your goal, in full</Eyebrow>
+                <Markdown content={plan.goal} className="prose-tutor prose-compact mt-2" />
+                {plan.materials && (
+                  <div className="mt-4 border-t border-line pt-3">
+                    <Eyebrow>Other materials</Eyebrow>
+                    <p className="mt-1 whitespace-pre-line">{plan.materials}</p>
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-muted">
+                Level: <span className="lowercase">{plan.level}</span>.
+                {external > 0 && ` ${topics.length - external} topics use your files; ${external} go beyond them with outside resources.`} Plans and resources are
+                AI-generated and may contain mistakes. Resource links open a search, so check you have the right one.
+              </p>
             </div>
           </div>
         </div>
-
-        {plan.overview && <p className="mt-4 border-l-2 border-ink pl-3 text-sm leading-relaxed text-ink/80">{plan.overview}</p>}
-        {external > 0 && (
-          <p className="mt-3 text-xs text-muted">
-            {topics.length - external} topics use your PDFs · {external} go beyond them with outside resources
-          </p>
-        )}
       </section>
 
-      {/* Phases */}
+      {/* Phases: the one in focus is open, the rest are a line each. */}
       {phases.map((phase, pi) => {
-        const phaseTopics = topics.filter((t) => (plan.phases?.length ? t.phase === pi : true));
+        const phaseTopics = inPhase(pi);
         if (!phaseTopics.length) return null;
         const done = phaseTopics.filter((t) => t.status === "completed").length;
+        const only = phases.length === 1;
+        const open = only || (phaseOpen[pi] ?? pi === focusPhase);
         return (
-          <section key={pi} className="animate-enter border-b border-line" style={{ animationDelay: `${80 + pi * 70}ms` }}>
-            <header className="px-6 pt-5 pb-2">
-              <div className="flex items-center justify-between">
-                <Eyebrow>Phase {String(pi + 1).padStart(2, "0")}</Eyebrow>
-                <span className="font-mono text-xs text-muted">
-                  {done}/{phaseTopics.length}
-                </span>
+          <section key={pi} className="animate-enter border-b border-line" style={{ animationDelay: `${60 + pi * 40}ms` }}>
+            {!only && (
+              <h3>
+                <button
+                  type="button"
+                  onClick={() => setPhaseOpen((cur) => ({ ...cur, [pi]: !open }))}
+                  aria-expanded={open}
+                  aria-controls={`phase-${pi}`}
+                  className="flex w-full items-center gap-3 px-6 py-4 text-left transition-colors hover:bg-paper"
+                >
+                  <span className="w-4 shrink-0 font-mono text-xs text-muted">{pi + 1}</span>
+                  <span className={`min-w-0 flex-1 font-serif text-lg leading-snug ${done === phaseTopics.length ? "text-muted" : ""}`}>{phase.title}</span>
+                  <span className="shrink-0 font-mono text-xs text-muted">{done === phaseTopics.length ? "Done" : `${done}/${phaseTopics.length}`}</span>
+                  <Chevron open={open} />
+                </button>
+              </h3>
+            )}
+            <div id={`phase-${pi}`} className="disclosure" data-open={open} inert={!open}>
+              <div>
+                {phase.description && <p className={`pr-6 pb-3 pl-[3.25rem] text-sm leading-relaxed text-muted ${only ? "pt-4" : ""}`}>{phase.description}</p>}
+                <ol className={`px-3 pb-3 ${only && !phase.description ? "pt-3" : ""}`}>
+                  {phaseTopics.map((t) => (
+                    <TopicRow key={t.id} topic={t} active={activeTopic?.id === t.id} today={today} {...props} />
+                  ))}
+                </ol>
               </div>
-              <h3 className="mt-1 font-serif text-lg leading-snug">{phase.title}</h3>
-              {phase.description && <p className="mt-1 text-sm leading-relaxed text-muted">{phase.description}</p>}
-            </header>
-            <ol className="px-3 pb-3">
-              {phaseTopics.map((t) => (
-                <TopicRow key={t.id} topic={t} active={activeTopic?.id === t.id} today={today} {...props} />
-              ))}
-            </ol>
+            </div>
           </section>
         );
       })}
-
-      <p className="px-6 py-5 text-xs leading-relaxed text-muted">
-        Plans and resources are AI-generated and may contain mistakes. Resource links open a search, so check you have the
-        right one.
-      </p>
     </div>
   );
 }
@@ -247,11 +252,14 @@ function TopicRow({
   onOpenPaper,
 }: Props & { topic: PlanTopic; active: boolean; today: string }) {
   const [open, setOpen] = useState(active);
+  const [more, setMore] = useState(false);
   const overdue = t.status !== "completed" && t.due_date < today;
   const completed = t.status === "completed";
   const doc = docs.find((d) => d.id === t.document_id);
   const inPdf = t.source === "pdf" && t.page_start !== null && Boolean(doc);
   const paper = doc && papers.has(doc.id) ? reviews[doc.id] : undefined;
+  const pages = inPdf ? (t.page_start === t.page_end ? `p. ${t.page_start}` : `pp. ${t.page_start}–${t.page_end}`) : null;
+  const file = docs.length > 1 ? `${doc?.label} ` : "";
 
   return (
     <li
@@ -269,44 +277,40 @@ function TopicRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className={`block text-sm leading-snug ${completed ? "text-muted line-through" : "font-medium"}`}>{t.title}</span>
-          <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            {inPdf ? (
-              <span className="rounded border border-ink/60 px-1.5 py-px font-mono text-ink">
-                {docs.length > 1 ? doc!.label : "PDF"} {t.page_start === t.page_end ? `p. ${t.page_start}` : `pp. ${t.page_start}–${t.page_end}`}
-              </span>
-            ) : (
-              <span className="rounded border border-dashed border-ink/60 px-1.5 py-px font-mono text-ink">
-                {t.source === "pdf" ? "PDF removed" : "Beyond your files"}
-              </span>
+          <span className="mt-1 block text-xs leading-relaxed text-muted">
+            {pages ? `${file}${pages}` : t.source === "pdf" ? "PDF removed" : "Beyond your files"}
+            {paper && ` · ${STATUS_LABEL[paperStatus(paper)]}`}
+            {` · ${formatMinutes(t.est_minutes)}`}
+            {!completed && (
+              <>
+                {" · "}
+                <span className={overdue ? "font-medium text-warn" : ""}>
+                  {overdue ? "was due" : "due"} {formatDate(t.due_date)}
+                </span>
+              </>
             )}
-            {paper && (
-              <span className="rounded bg-ink px-1.5 py-px font-mono text-on-ink">
-                Paper · {STATUS_LABEL[paperStatus(paper)]}
-              </span>
-            )}
-            <span className={overdue ? "font-medium text-warn" : ""}>Due {formatDate(t.due_date)}</span>
-            <span>·</span>
-            <span>~{formatMinutes(t.est_minutes)}</span>
-            {active && <span className="font-medium text-ink">· In focus</span>}
           </span>
         </span>
-        <span className="mt-1.5 flex shrink-0 flex-col items-end gap-1" title={`Mastery ${Math.round(t.mastery * 100)}%`}>
-          <span className="h-1.5 w-14 overflow-hidden rounded-full bg-line">
-            <span className="block h-full rounded-full bg-ok transition-[width] duration-700 ease-fluid" style={{ width: `${t.mastery * 100}%` }} />
-          </span>
+        <span className="mt-1 flex shrink-0 items-center gap-2">
+          {t.mastery > 0 && (
+            <span className="font-mono text-xs tabular-nums text-muted" title="How well you know it, from your answers">
+              <span className="sr-only">Mastery </span>
+              {Math.round(t.mastery * 100)}%
+            </span>
+          )}
           <Chevron open={open} />
         </span>
       </button>
 
-      <div className="disclosure" data-open={open}>
+      <div className="disclosure" data-open={open} inert={!open}>
         <div>
           <div className="space-y-4 px-3 pb-4 pl-12 text-sm">
             <div>
-              <Eyebrow>You should be able to</Eyebrow>
-              <ul className="mt-2 space-y-1.5">
+              <p className="text-xs text-muted">You should be able to</p>
+              <ul className="mt-1.5 space-y-1.5">
                 {t.objectives.map((o) => (
                   <li key={o} className="flex gap-2 leading-snug">
-                    <span className="mt-[0.45em] size-1.5 shrink-0 bg-ink" />
+                    <span className="mt-[0.5em] size-1 shrink-0 bg-ink" />
                     {o}
                   </li>
                 ))}
@@ -314,19 +318,16 @@ function TopicRow({
             </div>
 
             {t.key_concepts.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {t.key_concepts.map((c) => (
-                  <span key={c} className="rounded-md border border-line bg-paper px-2 py-0.5 text-xs">
-                    {c}
-                  </span>
-                ))}
-              </div>
+              <p className="leading-snug">
+                <span className="text-xs text-muted">Key ideas: </span>
+                {t.key_concepts.join(", ")}
+              </p>
             )}
 
             {t.resources?.length > 0 && (
               <div>
-                <Eyebrow>Go deeper</Eyebrow>
-                <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
+                <p className="text-xs text-muted">Go deeper</p>
+                <ul className="mt-1.5 divide-y divide-line rounded-lg border border-line">
                   {t.resources.map((r) => {
                     // Already in the session (added from the goal or the plan): open it.
                     const have = isPaperResource(r) ? docForResource(r, docs) : null;
@@ -338,10 +339,10 @@ function TopicRow({
                           onClick={() => (papers.has(have.id) ? onOpenPaper(have.id) : onJump(have.lastPage || 1, have.id))}
                           className="flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-paper"
                         >
-                          <span className="w-16 shrink-0 font-mono text-xs uppercase tracking-wider text-muted">{RESOURCE_LABEL.paper}</span>
+                          <span className="w-14 shrink-0 text-xs text-muted">{RESOURCE_LABEL.paper}</span>
                           <span className="min-w-0 flex-1 text-sm leading-snug">
                             {r.title}
-                            <span className="ml-1.5 rounded border border-ok/50 px-1 font-mono text-xs text-ok uppercase">In your files</span>
+                            <span className="text-xs text-ok"> · in your files</span>
                           </span>
                           <span className="shrink-0 text-xs font-medium">Open</span>
                         </button>
@@ -352,7 +353,7 @@ function TopicRow({
                           onClick={() => findPaper(r.search || r.title)}
                           className="flex w-full items-center gap-3 px-3 py-2 text-left transition hover:bg-paper"
                         >
-                          <span className="w-16 shrink-0 font-mono text-xs uppercase tracking-wider text-muted">{RESOURCE_LABEL.paper}</span>
+                          <span className="w-14 shrink-0 text-xs text-muted">{RESOURCE_LABEL.paper}</span>
                           <span className="min-w-0 flex-1 text-sm leading-snug">{r.title}</span>
                           <span className="shrink-0 text-xs font-medium">Find &amp; add</span>
                         </button>
@@ -363,7 +364,7 @@ function TopicRow({
                           rel="noreferrer"
                           className="flex items-center gap-3 px-3 py-2 transition hover:bg-paper"
                         >
-                          <span className="w-16 shrink-0 font-mono text-xs uppercase tracking-wider text-muted">{RESOURCE_LABEL[r.type]}</span>
+                          <span className="w-14 shrink-0 text-xs text-muted">{RESOURCE_LABEL[r.type]}</span>
                           <span className="min-w-0 flex-1 text-sm leading-snug">{r.title}</span>
                           <span className="text-muted" aria-hidden>
                             ↗
@@ -377,40 +378,58 @@ function TopicRow({
               </div>
             )}
 
+            {/* Read it, be taught it, tick it off; everything else is a click further. */}
             <div className="flex flex-wrap gap-1.5">
-              <SmallButton primary disabled={busy} onClick={() => onTeach(t)}>
-                Teach me
-              </SmallButton>
-              <SmallButton onClick={() => onListen(t)}>Listen (2 min)</SmallButton>
-              <SmallButton title="One page from this topic. No AI." onClick={() => window.open(`/session/${sessionId}/sheet?topic=${t.id}`, "_blank", "noopener")}>
-                Sheet
-              </SmallButton>
-              <SmallButton onClick={() => onExplain(t)}>Explain (45s)</SmallButton>
-              {inPdf && (
-                <SmallButton onClick={() => onJump(t.page_start!, doc!.id)}>
-                  Open {docs.length > 1 ? `${doc!.label} ` : ""}p. {t.page_start}
+              {completed ? (
+                <SmallButton primary onClick={() => onRecall(t)}>
+                  Check myself
+                </SmallButton>
+              ) : (
+                <SmallButton primary disabled={busy} onClick={() => onTeach(t)}>
+                  Teach me
                 </SmallButton>
               )}
-              {paper && <SmallButton onClick={() => onOpenPaper(doc!.id)}>Paper X-Ray</SmallButton>}
-              {!active && !completed && <SmallButton onClick={() => onFocusTopic(t)}>Focus on this</SmallButton>}
-              {completed ? (
-                <>
-                  <SmallButton onClick={() => onRecall(t)}>Check myself</SmallButton>
-                  <SmallButton onClick={() => onTopicStatus(t, "in_progress")}>Reopen</SmallButton>
-                </>
-              ) : (
-                <SmallButton onClick={() => onTopicStatus(t, "completed")}>{t.mastery >= 0.75 ? "✓ Mark understood" : "Mark done"}</SmallButton>
+              {inPdf && (
+                <SmallButton onClick={() => onJump(t.page_start!, doc!.id)}>
+                  Open {file}p. {t.page_start}
+                </SmallButton>
               )}
+              {!completed && <SmallButton onClick={() => onTopicStatus(t, "completed")}>{t.mastery >= 0.75 ? "✓ Mark understood" : "Mark done"}</SmallButton>}
+              <button
+                type="button"
+                onClick={() => setMore((v) => !v)}
+                aria-expanded={more}
+                aria-controls={`more-${t.id}`}
+                className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted transition hover:text-ink"
+              >
+                More
+                <Chevron open={more} />
+              </button>
+            </div>
+            <div id={`more-${t.id}`} className="disclosure !mt-0" data-open={more} inert={!more}>
+              <div>
+                <div className="flex flex-wrap gap-1.5 pt-2 pb-1">
+                  {completed && (
+                    <SmallButton disabled={busy} onClick={() => onTeach(t)}>
+                      Teach me
+                    </SmallButton>
+                  )}
+                  {!active && !completed && <SmallButton onClick={() => onFocusTopic(t)}>Focus on this</SmallButton>}
+                  <SmallButton onClick={() => onListen(t)}>Listen (2 min)</SmallButton>
+                  <SmallButton onClick={() => onExplain(t)}>Explain it (45 s)</SmallButton>
+                  <SmallButton title="One page from this topic. No AI." onClick={() => window.open(`/session/${sessionId}/sheet?topic=${t.id}`, "_blank", "noopener")}>
+                    Sheet
+                  </SmallButton>
+                  {paper && <SmallButton onClick={() => onOpenPaper(doc!.id)}>Paper X-Ray</SmallButton>}
+                  {completed && <SmallButton onClick={() => onTopicStatus(t, "in_progress")}>Reopen</SmallButton>}
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </li>
   );
-}
-
-function Meta({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <span className={`rounded-full border border-line px-2.5 py-0.5 text-muted ${className}`}>{children}</span>;
 }
 
 function Chevron({ open }: { open: boolean }) {

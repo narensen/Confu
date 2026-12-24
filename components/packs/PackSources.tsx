@@ -4,9 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ask, toast } from "@/components/dialogs";
 import { eyebrowClass, ghostButtonClass, Eyebrow } from "@/components/ui";
 import { JSON_HEADERS } from "@/lib/ai-errors";
-import { buildPdfFile } from "@/lib/import/build-pdf";
 import { lecturePdf } from "@/lib/import/fetch-client";
-import { SAMPLE } from "@/lib/import/sample";
 import { SOURCE_LABEL, type PackSource } from "@/lib/packs";
 import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/telemetry";
@@ -33,8 +31,10 @@ export async function fetchSourceFile(s: PackSource, onStatus: (s: string) => vo
     }
     case "youtube":
       return (await lecturePdf({ url: s.url! }, onStatus)).file;
-    case "sample":
+    case "sample": {
+      const [{ buildPdfFile }, { SAMPLE }] = await Promise.all([import("@/lib/import/build-pdf"), import("@/lib/import/sample")]);
       return buildPdfFile(SAMPLE);
+    }
     default:
       throw new Error("Add your own copy of this file.");
   }

@@ -4,10 +4,6 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "@/components/dialogs";
 import { Button } from "@/components/ui";
-import { buildPdfFile } from "@/lib/import/build-pdf";
-import { SAMPLE, SAMPLE_TITLE } from "@/lib/import/sample";
-import { uploadPdfToSession } from "@/lib/pdf/upload";
-import { createClient } from "@/lib/supabase/client";
 import { track } from "@/lib/telemetry";
 
 // "Try a sample session": a study session with Confu's short guide to the
@@ -20,8 +16,15 @@ export function TrySample({ compact = false }: { compact?: boolean }) {
   async function start() {
     if (status) return;
     setStatus("Setting up the sample…");
-    const supabase = createClient();
     try {
+      // Everything the sample needs, fetched only when someone asks for it.
+      const [{ buildPdfFile }, { SAMPLE, SAMPLE_TITLE }, { uploadPdfToSession }, { createClient }] = await Promise.all([
+        import("@/lib/import/build-pdf"),
+        import("@/lib/import/sample"),
+        import("@/lib/pdf/upload"),
+        import("@/lib/supabase/client"),
+      ]);
+      const supabase = createClient();
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) throw new Error("Your session expired. Sign in again.");
       const { data: session, error } = await supabase

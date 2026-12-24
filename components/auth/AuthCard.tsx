@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { Logo } from "@/components/AppHeader";
+import { Logo } from "@/components/Logo";
 import { AuthShowcase } from "./AuthShowcase";
 
 // Sign-in pages: the form on the left, a glimpse of the product on the right

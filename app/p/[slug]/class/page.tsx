@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { AppHeader } from "@/components/AppHeader";
+import { AppFrame } from "@/components/AppFrame";
 import { LocalTime } from "@/components/LocalTime";
 import { Eyebrow } from "@/components/ui";
 import { requireUser } from "@/lib/dal";
@@ -27,14 +27,13 @@ type Member = {
 // share it. Counts and dates only; never notes, answers or conversations.
 export default function ClassPage({ params }: PageProps<"/p/[slug]/class">) {
   return (
-    <div className="flex min-h-dvh flex-col bg-paper">
-      <AppHeader />
+    <AppFrame>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6">
         <Suspense fallback={<div className="skeleton h-64 rounded-2xl" />}>
           <ClassBody params={params} />
         </Suspense>
       </main>
-    </div>
+    </AppFrame>
   );
 }
 

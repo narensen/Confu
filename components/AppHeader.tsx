@@ -1,44 +1,14 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { AccountMenu } from "@/components/AccountMenu";
-import { CommandPalette, PaletteButton } from "@/components/CommandPalette";
-import { Guide } from "@/components/onboarding/Guide";
-import { NotificationBell } from "@/components/notifications/NotificationBell";
-import { PrimaryNav, SessionNav } from "@/components/PrimaryNav";
-import { RoomStatus } from "@/components/rooms/RoomStatus";
-import { getKeyInfo } from "@/lib/groq-keys";
-import { isHosted, isOwner } from "@/lib/plans";
-import { createClient } from "@/lib/supabase/server";
-import { getCurrentRole, getFirstTime, getUser } from "@/lib/dal";
-
-export function Logo() {
-  return (
-    <span className="font-serif text-xl font-semibold tracking-tight">
-      Confu<span className="text-brand">.</span>
-    </span>
-  );
-}
+import { Logo } from "@/components/Logo";
+import { PrimaryNav } from "@/components/PrimaryNav";
+import { UserBar } from "@/components/UserBar";
+import { getBarUser } from "@/lib/bar-user";
+import { getUser } from "@/lib/dal";
 
 async function UserMenu({ workspace }: { workspace: boolean }) {
-  const user = await getUser();
-  if (!user) return null;
-  const supabase = await createClient();
-  const [role, firstTime, key] = await Promise.all([getCurrentRole(), getFirstTime(), getKeyInfo(supabase, user.id, null)]);
-  return (
-    <div className="animate-fade flex shrink-0 items-center gap-1.5">
-      {/* No button: opens by itself for new accounts, or from Settings. */}
-      <Guide userId={user.id} firstTime={firstTime} needsKey={!isHosted(role) && !key} />
-      {/* Go to… (Ctrl/Cmd+K): sessions, places and, in a session, its tools. */}
-      <CommandPalette />
-      {workspace ? <SessionNav /> : <PaletteButton />}
-      {/* The room you're in, with its timer (and its voice, if you're talking). */}
-      <RoomStatus />
-      <div className="flex shrink-0 items-center gap-2 border-l border-line pl-2.5">
-        <NotificationBell userId={user.id} />
-        <AccountMenu name={user.name} email={user.email} owner={isOwner(role)} keyLast4={key?.last4 ?? null} />
-      </div>
-    </div>
-  );
+  const user = await getBarUser();
+  return user && <UserBar user={user} workspace={workspace} />;
 }
 
 // The main places, for signed-in people only.

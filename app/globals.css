@@ -382,6 +382,21 @@ body {
   visibility: hidden;
 }
 
+/* Public pages for someone signed in: the bar is the app's, edge to edge, and
+   phones leave room for its tab bar. data-member is set before the first
+   paint when there's a sign-in cookie (lib/head-script.ts), so the visitor's
+   links don't flash first. */
+.site-bar:has([data-member-bar]),
+:root[data-member] .site-bar:has([data-guest-pending]) { max-width: none; padding-inline: 0.75rem; }
+@media (min-width: 640px) {
+  .site-bar:has([data-member-bar]),
+  :root[data-member] .site-bar:has([data-guest-pending]) { padding-inline: 1.25rem; }
+}
+:root[data-member] [data-guest-pending] { visibility: hidden; }
+@media (max-width: 767px) {
+  body:has([data-member-bar]) { padding-bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
+}
+
 html { scroll-behavior: smooth; }
 
 /* Reduced motion: drop vestibular slides/springs/scales while preserving

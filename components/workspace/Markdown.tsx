@@ -3,6 +3,7 @@
 import { Children, cloneElement, isValidElement, memo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { sanitizeSvg } from "@/lib/tutor/diagram";
