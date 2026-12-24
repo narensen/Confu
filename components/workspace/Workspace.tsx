@@ -101,6 +101,7 @@ export type SendRequest = {
   selection?: { text: string; page: number; documentId: string } | null;
   highlightId?: string | null;
   figure?: { page: number; documentId: string } | null;
+  image?: string | null;
 };
 
 // Which files the tutor may cite for the next question. The open file starts
@@ -156,6 +157,9 @@ export function Workspace({
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [addPaperOpen, setAddPaperOpen] = useState(false);
   const [addMaterialOpen, setAddMaterialOpen] = useState(false);
+  // Dragging PDFs/slides from desktop anywhere onto the reader uploads them immediately.
+  const [readerDrop, setReaderDrop] = useState(false);
+  const readerDragDepth = useRef(0);
   // "Choose" on a goal's playlist opens the YouTube tab on it.
   const [materialStart, setMaterialStart] = useState<{ tab: "youtube"; url: string } | null>(null);
   const [plan, setPlan] = useState(initialPlan);
@@ -496,17 +500,20 @@ export function Workspace({
     if (m.data) setMemory({ ...EMPTY_MEMORY, ...(m.data as LearnerMemory) });
   }, [plan, session.id, supabase]);
 
-  // The answer being written, so Stop can end it.
+  // The answer being written, so Stop can end it, and the last request for 1-click Retry.
   const answerAbort = useRef<AbortController | null>(null);
+  const lastReqRef = useRef<SendRequest | null>(null);
   const [answering, setAnswering] = useState(false);
   const stopAnswer = useCallback(() => answerAbort.current?.abort(), []);
 
   const send = useCallback(
     async (req: SendRequest) => {
       const harness = harnessRef.current;
-      const viaHarness = harness.id !== "groq";
+      // Attached screenshots use Groq's multimodal vision model directly.
+      const viaHarness = harness.id !== "groq" && !req.image;
       if (locked && !viaHarness) return revealGate();
       if (busyRef.current) return;
+      lastReqRef.current = req;
       busyRef.current = true;
       const abort = new AbortController();
       answerAbort.current = abort;
@@ -519,7 +526,7 @@ export function Workspace({
       const safePage = activeDoc?.hasPdf && page > 0 ? page : null;
       const where = req.selection ?? req.figure ?? (activeDoc ? { page: safePage, documentId: activeDoc.id } : null);
       const citing = multi ? citeIds : [];
-      const content = displayUserTurn({
+      const baseContent = displayUserTurn({
         action: req.action,
         message: req.message,
         selection: req.selection,
@@ -531,18 +538,38 @@ export function Workspace({
           activeDoc?.label,
         ),
       });
+      const content = req.image ? (baseContent.trim() ? baseContent : "") : baseContent;
       const meta = { page_number: where?.page ?? null, document_id: where?.documentId ?? null };
       setMessages((m) => [
         ...m,
-        { id: userId, role: "user", action: req.action, content, ...meta, highlight_id: req.highlightId ?? null, created_at: now },
+        { id: userId, role: "user", action: req.action, content, image: req.image ?? null, ...meta, highlight_id: req.highlightId ?? null, created_at: now },
         { id: replyId, role: "assistant", action: req.action, content: "", ...meta, highlight_id: null, created_at: now },
       ]);
       revealTutor();
-      setBusy(viaHarness ? `Asking ${harnessById(harness.id)?.name || "the tutor"}…` : "Thinking…");
+      setBusy(viaHarness ? `Asking ${harnessById(harness.id)?.name || "the tutor"}…` : req.image ? "Reading your image…" : "Thinking…");
 
+      let rafId = 0;
+      let queuedReply: string | null = null;
       const setReply = (text: string) => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        queuedReply = null;
         written = text;
         setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: text } : x)));
+      };
+      // Coalesce high-frequency streamed chunks to at most one React update per frame.
+      const setReplySmooth = (text: string) => {
+        written = text;
+        queuedReply = text;
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          const next = queuedReply;
+          queuedReply = null;
+          if (next !== null) setMessages((m) => m.map((x) => (x.id === replyId ? { ...x, content: next } : x)));
+        });
       };
       try {
         if (viaHarness) {
@@ -624,6 +651,7 @@ export function Workspace({
             selection: req.selection ?? null,
             highlightId: req.highlightId ?? null,
             documentIds: citing.length ? citing : undefined,
+            image: req.image ?? undefined,
           }),
         });
         if (!res.ok || !res.body) throw new Error(await readAiError(res));
@@ -652,8 +680,9 @@ export function Workspace({
             } catch {}
             rest = rest.slice(end + 1);
           }
-          setReply(text);
+          setReplySmooth(text);
         }
+        if (queuedReply !== null) setReply(queuedReply);
       } catch (err) {
         // Stopped: keep what was written. (The server saves it the same way.)
         if (abort.signal.aborted) {
@@ -667,6 +696,10 @@ export function Workspace({
             : raw;
         setReply(`⚠️ ${message}`);
       } finally {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
         if (answerAbort.current === abort) answerAbort.current = null;
         setAnswering(false);
         busyRef.current = false;
@@ -1710,6 +1743,53 @@ export function Workspace({
   );
 
   // Everything the tutor and the tools draw from.
+  const sessionPdfDocs = useMemo(
+    () => docs.filter((d) => d.hasPdf).map((d) => ({ id: d.id, label: d.label, title: d.title })),
+    [docs],
+  );
+  const handleMarkRead = useCallback(() => {
+    if (!activeDoc) return;
+    updateReview(activeDoc.id, statusPatch("read"));
+    toast(`Marked “${activeDoc.title.slice(0, 50)}” as read.`);
+  }, [activeDoc, updateReview]);
+  const handlePaperIndex = useCallback(
+    (index: PaperIndex, renderCrop: (page: number, rect: Rect) => Promise<string | null>) => {
+      if (!activeDoc) return;
+      setPaperIndexState({ docId: activeDoc.id, index, renderCrop });
+    },
+    [activeDoc],
+  );
+  const handleJumpDoc = useCallback(
+    (p: number, targetDocId?: string) => jumpTo(p, targetDocId ?? activeDoc?.id),
+    [activeDoc?.id, jumpTo],
+  );
+  const handleAddPaperFromViewer = useCallback(
+    async (paper: PaperMeta) => {
+      await addPaperMetas([paper], false);
+      toast(`Added “${paper.title.slice(0, 60)}” to this session.`);
+    },
+    [addPaperMetas],
+  );
+  const handleAskPaperPrompt = useCallback(
+    (message: string, action: TutorAction = "chat") => void send({ action, message }),
+    [send],
+  );
+  const handlePinSelection = useCallback(
+    (selection: TextSelection) => setPinDraft({ page: selection.page, text: selection.text.slice(0, 500) }),
+    [],
+  );
+  const handleSaveAnswer = useCallback((m: ChatMessage) => void saveAnswer(m), [saveAnswer]);
+  const handleUnsaveAnswer = useCallback((id: string) => void unsaveAnswer(id), [unsaveAnswer]);
+  const handleRetry = useCallback(() => {
+    if (busyRef.current) return;
+    if (lastReqRef.current) {
+      void send(lastReqRef.current);
+      return;
+    }
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    if (lastUser) void send({ action: lastUser.action, message: lastUser.content, image: lastUser.image ?? null });
+  }, [messages, send]);
+
   const panelProps: PanelProps = {
     sessionId: session.id,
     docs,
@@ -1721,6 +1801,7 @@ export function Workspace({
     messages,
     busy,
     onSend: send,
+    onRetry: handleRetry,
     onStop: answering ? stopAnswer : undefined,
     reading: activeDoc?.hasPdf ? `${multi ? `${activeDoc.label} · ` : ""}p. ${page}` : null,
     onJump: jumpIntoView,
@@ -1742,8 +1823,8 @@ export function Workspace({
       setExplain({ documentId: docId, page: pageNo, topic: t.title });
     },
     saved,
-    onSaveAnswer: (m) => void saveAnswer(m),
-    onUnsaveAnswer: (id) => void unsaveAnswer(id),
+    onSaveAnswer: handleSaveAnswer,
+    onUnsaveAnswer: handleUnsaveAnswer,
     onDeleteHighlight: deleteHighlight,
     onUpdateHighlight: updateHighlight,
     onPlanCreated,
@@ -2000,8 +2081,44 @@ export function Workspace({
           onPointerDownCapture={() => {
             if (wide && tool && !docked) setTool(null);
           }}
+          onDragEnter={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+            e.preventDefault();
+            readerDragDepth.current += 1;
+            setReaderDrop(true);
+          }}
+          onDragOver={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDragLeave={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+            readerDragDepth.current = Math.max(0, readerDragDepth.current - 1);
+            if (readerDragDepth.current === 0) setReaderDrop(false);
+          }}
+          onDrop={(e) => {
+            readerDragDepth.current = 0;
+            setReaderDrop(false);
+            const dropped = Array.from(e.dataTransfer.files).filter((f) =>
+              f.type === "application/pdf" || /\.(pdf|pptx?|odp|docx?|odt|rtf)$/i.test(f.name),
+            );
+            if (!dropped.length) return;
+            e.preventDefault();
+            void (isPaper ? addPaperPdfs(dropped) : addPdfs(dropped));
+          }}
           className="relative flex min-w-0 flex-1 flex-col"
         >
+          {readerDrop && (
+            <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-ink bg-panel/90 backdrop-blur-xs">
+              <div className="rounded-xl border border-ink bg-brand px-5 py-3 text-center shadow-hard">
+                <p className="font-serif text-lg font-medium text-ink">Drop files to add to this session</p>
+                <p className="mt-0.5 font-mono text-xs text-ink/80">
+                  {isPaper ? "PDF research papers open directly as tabs" : "PDFs, slides, and Word docs open directly as tabs"}
+                </p>
+              </div>
+            </div>
+          )}
           <PackSources sessionId={session.id} docs={docs} busy={Boolean(uploadStatus)} onAttach={attachPdf} onSelect={openDocTab} />
           <DocTabs
             docs={openDocs}
@@ -2036,6 +2153,7 @@ export function Workspace({
                 url={activeDoc.url}
                 documentId={activeDoc.id}
                 docLabel={activeDoc.label}
+                sessionDocs={sessionPdfDocs}
                 initialPage={activeDoc.lastPage}
                 goTo={goTo}
                 highlights={docHighlights}
@@ -2046,22 +2164,16 @@ export function Workspace({
                 isExam={isExam}
                 examSheet={activeDoc.meta.exam_sheet ?? null}
                 paperStatus={paperStatus(reviews[activeDoc.id])}
-                onMarkRead={() => {
-                  updateReview(activeDoc.id, statusPatch("read"));
-                  toast(`Marked “${activeDoc.title.slice(0, 50)}” as read.`);
-                }}
-                onPaperIndex={(index, renderCrop) => setPaperIndexState({ docId: activeDoc.id, index, renderCrop })}
+                onMarkRead={handleMarkRead}
+                onPaperIndex={handlePaperIndex}
                 stickyPins={stickyPins}
                 onAddStickyPin={addStickyPin}
                 onRemoveStickyPin={removeStickyPin}
                 onClearStickyPins={clearStickyPins}
-                onJumpDoc={(p, targetDocId) => jumpTo(p, targetDocId ?? activeDoc.id)}
+                onJumpDoc={handleJumpDoc}
                 onSaveMaskRegion={saveMaskRegion}
-                onAddPaper={async (paper) => {
-                  await addPaperMetas([paper], false);
-                  toast(`Added “${paper.title.slice(0, 60)}” to this session.`);
-                }}
-                onAskPaperPrompt={(message, action = "chat") => void send({ action, message })}
+                onAddPaper={handleAddPaperFromViewer}
+                onAskPaperPrompt={handleAskPaperPrompt}
                 onToggleFocus={toggleFocus}
                 onPageChange={onPageChange}
                 onLoaded={viewerLoaded}
@@ -2069,7 +2181,7 @@ export function Workspace({
                 onSaveHighlight={saveHighlight}
                 onUpdateHighlight={updateHighlight}
                 onDeleteHighlight={deleteHighlight}
-                onPin={(selection) => setPinDraft({ page: selection.page, text: selection.text.slice(0, 500) })}
+                onPin={handlePinSelection}
                 onRegion={onRegion}
               />
             ) : docs.length ? (

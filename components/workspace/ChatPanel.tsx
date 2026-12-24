@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/dialogs";
 import { eyebrowClass, Eyebrow } from "@/components/ui";
 import { createClient } from "@/lib/supabase/client";
@@ -23,6 +23,7 @@ type Props = {
   activeTopic: PlanTopic | null;
   topics: PlanTopic[];
   onSend: (req: SendRequest) => void;
+  onRetry?: () => void;
   onStop?: () => void; // only while an answer is being written
   onJump: (page: number, docId?: string | null) => void;
   onCite: (page: number, docLabel?: string) => void;
@@ -48,6 +49,35 @@ type Quick = { id: string; label: string; hint: string; run: () => void };
 const EXPLAIN_PAGE = "Explain this page in plain words: what it says, and why it matters.";
 const SUMMARIZE_PAGE = "Summarize what I'm reading here in a few short points.";
 
+// Downscale a pasted or chosen screenshot/photo to a crisp JPEG well under the
+// 4MB vision API limit so phone photos of handwritten work upload instantly.
+async function compressChatImage(file: Blob): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Couldn't read that image."));
+      el.src = url;
+    });
+    const maxSide = 1600;
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Couldn't process image.");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function ChatPanel({
   sessionId,
   messages,
@@ -57,6 +87,7 @@ export function ChatPanel({
   activeTopic,
   topics,
   onSend,
+  onRetry,
   onStop,
   onJump,
   onCite,
@@ -76,6 +107,8 @@ export function ChatPanel({
   const savedIds = useMemo(() => new Map(saved.map((s) => [answerKey(s.answer), s.id])), [saved]);
   const topicDoc = docs.find((d) => d.id === activeTopic?.document_id);
   const [draft, setDraft] = useState("");
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -111,11 +144,22 @@ export function ChatPanel({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }
 
+  async function attachFile(file: Blob) {
+    try {
+      const dataUrl = await compressChatImage(file);
+      setAttachedImage(dataUrl);
+      inputRef.current?.focus();
+    } catch {
+      toast("Couldn't read that image. Try a PNG or JPEG screenshot.", "error");
+    }
+  }
+
   function submit() {
     const text = draft.trim();
-    if (!text || busy) return;
-    onSend({ action: "chat", message: text });
+    if ((!text && !attachedImage) || busy) return;
+    onSend({ action: "chat", message: text || undefined, image: attachedImage });
     setDraft("");
+    setAttachedImage(null);
     stick.current = true;
   }
 
@@ -238,7 +282,7 @@ export function ChatPanel({
             stick.current = gap < 80;
             setAway(gap > 240);
           }}
-          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-5 py-6 @5xl:px-10"
+          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-6 @5xl:px-10"
         >
           {/* A reading column beside the page. With the tutor across the whole
               screen (the panel is 64rem or wider only then), it uses the screen. */}
@@ -252,36 +296,22 @@ export function ChatPanel({
                 // The open Up next card already offers "Teach me instead".
                 <StudyEmptyState quicks={nextOpen && studyTopic ? quicks.filter((q) => q.id !== "teach") : quicks} busy={Boolean(busy)} onPick={quick} />
               ))}
-            {messages.map((m, i) => {
-              const isNew = i >= initialCount;
-              return m.role === "user" ? (
-                <div key={m.id} className={`flex justify-end pl-8 ${isNew ? "animate-enter" : ""}`}>
-                  <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-line bg-paper px-4 py-2.5 text-sm">
-                    {m.action !== "chat" && <p className="mb-1 text-xs font-medium text-muted">{ACTION_LABELS[m.action] ?? "Paper"}</p>}
-                    <Markdown content={m.content} onPage={onCite} />
-                  </div>
-                </div>
-              ) : (
-                <div key={m.id} className={`group/answer pr-2 ${isNew ? "animate-enter" : ""}`}>
-                  {m.content ? (
-                    <div className={busy && m === last ? "is-streaming" : ""}>
-                      <AnswerBody
-                        sessionId={sessionId}
-                        content={m.content}
-                        onCite={onCite}
-                        done={!(busy && m === last)}
-                        latest={m === last}
-                        savedId={savedIds.get(answerKey(m.content)) ?? null}
-                        onSave={m.content.startsWith("⚠️") ? undefined : () => onSaveAnswer(m)}
-                        onUnsave={onUnsaveAnswer}
-                      />
-                    </div>
-                  ) : (
-                    <Thinking label={busy ?? "Thinking…"} />
-                  )}
-                </div>
-              );
-            })}
+            {messages.map((m, i) => (
+              <ChatMessageRow
+                key={m.id}
+                message={m}
+                isNew={i >= initialCount}
+                isLast={m === last}
+                streaming={Boolean(busy && m === last)}
+                busyLabel={busy}
+                sessionId={sessionId}
+                savedId={m.role === "assistant" && m.content ? (savedIds.get(answerKey(m.content)) ?? null) : null}
+                onCite={onCite}
+                onSaveAnswer={onSaveAnswer}
+                onUnsaveAnswer={onUnsaveAnswer}
+                onRetry={m === last ? onRetry : undefined}
+              />
+            ))}
             {busy && last?.role !== "assistant" && <Thinking label={busy} />}
           </div>
         </div>
@@ -318,20 +348,84 @@ export function ChatPanel({
             ))}
           </div>
         )}
-        {/* A flat pill: the box, and the send button inside it (Stop while the tutor writes). */}
+        {/* Attached screenshot / handwritten work preview */}
+        {attachedImage && (
+          <div className="animate-pop mb-2 flex items-center gap-2.5 rounded-xl border border-ink/30 bg-paper px-2.5 py-2 text-xs">
+            {/* eslint-disable-next-line @next/next/no-img-element -- local pasted image preview */}
+            <img src={attachedImage} alt="Attached preview" className="size-11 shrink-0 rounded-md border border-line bg-panel object-cover" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-ink">Image attached</p>
+              <p className="truncate text-[11px] text-muted">Ask &ldquo;Check my work&rdquo;, &ldquo;Hint only&rdquo;, or hit Send.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttachedImage(null)}
+              aria-label="Remove attached image"
+              className="shrink-0 rounded-md px-2 py-1 text-muted hover:bg-panel hover:text-ink"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+        {/* A flat pill: attach image, the box, and the send button inside it (Stop while the tutor writes). */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
-          className="tutor-composer flex items-end gap-1.5 rounded-[22px] border py-1.5 pr-1.5 pl-4 transition-[border-color] duration-150 ease-fluid"
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
+            if (!file) return;
+            e.preventDefault();
+            void attachFile(file);
+          }}
+          className="tutor-composer flex items-end gap-1.5 rounded-[22px] border py-1.5 pr-1.5 pl-2.5 transition-[border-color] duration-150 ease-fluid"
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void attachFile(file);
+            }}
+          />
+          <button
+            type="button"
+            disabled={Boolean(busy)}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach screenshot or photo of handwritten work"
+            title="Attach image or paste screenshot (Ctrl+V)"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-paper hover:text-ink disabled:opacity-40"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <circle cx="8.5" cy="10.5" r="1.5" />
+              <path d="m21 15-4.5-4.5L9 18" />
+            </svg>
+          </button>
           <textarea
             ref={inputRef}
             id="tutor-input"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              const item = Array.from(e.clipboardData.items).find((it) => it.type.startsWith("image/"));
+              const blob = item?.getAsFile();
+              if (!blob) return;
+              e.preventDefault();
+              void attachFile(blob);
+            }}
             onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.blur();
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 submit();
@@ -339,7 +433,13 @@ export function ChatPanel({
             }}
             rows={1}
             aria-label="Message the tutor"
-            placeholder={citeFiles ? "Ask about the files you've turned on…" : "Ask anything, about your files or beyond them…"}
+            placeholder={
+              attachedImage
+                ? "Ask about this image (or hit Enter)…"
+                : citeFiles
+                  ? "Ask about your files, or paste a screenshot…"
+                  : "Ask anything, or paste a screenshot / handwritten work…"
+            }
             className="max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent py-2 text-sm leading-5 outline-none placeholder:text-muted"
           />
           {onStop ? (
@@ -349,7 +449,7 @@ export function ChatPanel({
               </svg>
             </button>
           ) : (
-            <button disabled={!draft.trim() || Boolean(busy)} aria-label="Send" title="Send (Enter)" className="tutor-send flex size-9 shrink-0 items-center justify-center rounded-full">
+            <button disabled={(!draft.trim() && !attachedImage) || Boolean(busy)} aria-label="Send" title="Send (Enter)" className="tutor-send flex size-9 shrink-0 items-center justify-center rounded-full">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M12 19V5M6 11l6-6 6 6" />
               </svg>
@@ -531,6 +631,68 @@ function Tip({ children }: { children: ReactNode }) {
   return <p className="mt-4 text-xs leading-relaxed text-muted">{children}</p>;
 }
 
+const ChatMessageRow = memo(function ChatMessageRow({
+  message: m,
+  isNew,
+  isLast,
+  streaming,
+  busyLabel,
+  sessionId,
+  savedId,
+  onCite,
+  onSaveAnswer,
+  onUnsaveAnswer,
+  onRetry,
+}: {
+  message: ChatMessage;
+  isNew: boolean;
+  isLast: boolean;
+  streaming: boolean;
+  busyLabel: string | null;
+  sessionId: string;
+  savedId: string | null;
+  onCite: (page: number, docLabel?: string) => void;
+  onSaveAnswer: (message: ChatMessage) => void;
+  onUnsaveAnswer: (id: string) => void;
+  onRetry?: () => void;
+}) {
+  if (m.role === "user") {
+    return (
+      <div className={`flex justify-end pl-8 ${isNew ? "animate-enter" : ""}`}>
+        <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-line bg-paper px-4 py-2.5 text-sm">
+          {m.action !== "chat" && <p className="mb-1 text-xs font-medium text-muted">{ACTION_LABELS[m.action] ?? "Paper"}</p>}
+          {m.image && (
+            /* eslint-disable-next-line @next/next/no-img-element -- local pasted screenshot preview */
+            <img src={m.image} alt="Attached image" className="mb-2 max-h-48 max-w-full rounded-lg border border-line bg-panel object-contain" />
+          )}
+          {m.content && <Markdown content={m.content} onPage={onCite} />}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`group/answer pr-2 ${isNew ? "animate-enter" : ""}`}>
+      {m.content ? (
+        <div className={streaming ? "is-streaming" : ""}>
+          <AnswerBody
+            sessionId={sessionId}
+            content={m.content}
+            onCite={onCite}
+            done={!streaming}
+            latest={isLast}
+            savedId={savedId}
+            onSave={m.content.startsWith("⚠️") ? undefined : () => onSaveAnswer(m)}
+            onUnsave={onUnsaveAnswer}
+            onRetry={isLast && onRetry ? onRetry : undefined}
+          />
+        </div>
+      ) : (
+        <Thinking label={busyLabel ?? "Thinking…"} />
+      )}
+    </div>
+  );
+});
+
 function AnswerBody({
   sessionId,
   content,
@@ -540,6 +702,7 @@ function AnswerBody({
   savedId,
   onSave,
   onUnsave,
+  onRetry,
 }: {
   sessionId: string;
   content: string;
@@ -549,8 +712,8 @@ function AnswerBody({
   savedId: string | null;
   onSave?: () => void; // absent for an error notice
   onUnsave: (id: string) => void;
+  onRetry?: () => void;
 }) {
-  const body = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [rating, setRating] = useState<"up" | "down" | null>(null);
   const [open, setOpen] = useState(false);
@@ -559,8 +722,10 @@ function AnswerBody({
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
 
+  // Copy raw Markdown + LaTeX so math formulas paste cleanly into Obsidian, Notion, or Overleaf
+  // (innerText doubles KaTeX math markup into garbled strings).
   async function copy() {
-    const text = body.current?.innerText.replace(/\n{3,}/g, "\n\n").trim();
+    const text = oneCiteNote(content).trim();
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -605,7 +770,7 @@ function AnswerBody({
 
   return (
     <div>
-      <div ref={body}>
+      <div>
         <Markdown content={oneCiteNote(content)} onPage={onCite} live={!done} />
       </div>
       {done && (
@@ -615,9 +780,14 @@ function AnswerBody({
               latest || savedId || rating || open ? "" : "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/answer:opacity-100 [@media(hover:hover)]:focus-within:opacity-100"
             }`}
           >
-            <IconButton label={copied ? "Copied" : "Copy"} onClick={() => void copy()}>
+            <IconButton label={copied ? "Copied Markdown & LaTeX" : "Copy Markdown & LaTeX"} onClick={() => void copy()}>
               {copied ? <CheckIcon /> : <CopyIcon />}
             </IconButton>
+            {onRetry && (
+              <IconButton label="Retry answer" onClick={onRetry}>
+                <RetryIcon />
+              </IconButton>
+            )}
             <IconButton label="Helpful" pressed={rating === "up"} onClick={() => choose("up")}>
               <ThumbIcon />
             </IconButton>
@@ -719,6 +889,15 @@ function CheckIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M5 12.5 9.5 17 19 7" />
+    </svg>
+  );
+}
+
+function RetryIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
     </svg>
   );
 }

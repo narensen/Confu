@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, cloneElement, isValidElement, memo, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, memo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -194,6 +194,46 @@ function linkPages(md: string): string {
     .join("");
 }
 
+function CodeBlock({ children }: { children: ReactNode }) {
+  const preRef = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  // Skip the copy button if this <pre> wraps a rendered Mermaid/SVG diagram or prose box.
+  const arr = Children.toArray(children);
+  const child = arr.length === 1 ? arr[0] : null;
+  const codeClass = isValidElement<{ className?: string; children?: ReactNode }>(child) ? child.props.className ?? "" : "";
+  const rawText = isValidElement<{ children?: ReactNode }>(child) ? String(child.props.children ?? "") : "";
+  const lang = /language-([\w-]+)/.exec(codeClass)?.[1];
+  const isSpecial =
+    lang === "mermaid" ||
+    lang === "svg" ||
+    ((lang === "xml" || lang === "html" || !lang) && /^\s*<svg\b/i.test(rawText)) ||
+    ((!lang || PROSE_LANG.test(lang)) && looksLikeProse(rawText));
+
+  if (isSpecial) return <pre>{children}</pre>;
+
+  return (
+    <div className="group/code relative">
+      <pre ref={preRef}>{children}</pre>
+      <button
+        type="button"
+        onClick={async () => {
+          const text = preRef.current?.textContent ?? "";
+          if (!text.trim()) return;
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          } catch {}
+        }}
+        className="absolute top-2 right-2 rounded-md border border-ink/20 bg-panel/90 px-2 py-0.5 font-mono text-[11px] text-muted opacity-0 backdrop-blur-xs transition group-hover/code:opacity-100 hover:border-ink hover:text-ink focus:opacity-100 [@media(hover:none)]:opacity-100"
+      >
+        {copied ? "Copied ✓" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
 export const Markdown = memo(function Markdown({
   content,
   onPage,
@@ -224,6 +264,9 @@ export const Markdown = memo(function Markdown({
           },
           th({ children, style }) {
             return <th style={style}>{withBreaks(children)}</th>;
+          },
+          pre({ children }) {
+            return <CodeBlock>{children}</CodeBlock>;
           },
           code({ className: codeClass, children }) {
             const text = String(children).replace(/\n$/, "");

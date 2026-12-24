@@ -47,8 +47,8 @@ export type LibrarySession = {
   // The file read last, and its page: where Continue takes you.
   resume: { docId: string; label: string; page: number } | null;
   study: { goal: string; done: number; total: number; deadline: string; open: NextStep[] } | null;
-  exam: { examDate: string | null; answered: number; accuracy: number | null } | null;
-  paper: { total: number; done: number; papers: { title: string; status: PaperStatus }[] } | null;
+  exam: { examDate: string | null; sheetsBuilt: number; totalDocs: number; formulaCount: number; topicCount: number } | null;
+  paper: { total: number; done: number; xraysBuilt: number; papers: { title: string; status: PaperStatus }[] } | null;
 };
 
 const KIND_LABEL: Record<SessionKind, string> = { study: "Study", exam: "Exam prep", paper: "Papers" };
@@ -393,10 +393,17 @@ function nextOf(s: LibrarySession, today: string | null): { label: string; title
   }
   if (s.kind === "exam") {
     const days = today ? daysUntil(s.exam?.examDate ?? null, today) : null;
+    const sheets = s.exam?.sheetsBuilt ?? 0;
+    const formulas = s.exam?.formulaCount ?? 0;
+    const meta = !s.docs.length
+      ? ["upload slides, notes, or past papers"]
+      : sheets > 0
+        ? [`${sheets}/${s.docs.length} cram sheet${sheets === 1 ? "" : "s"}`, ...(formulas ? [`${formulas} formulas`] : [])]
+        : ["build Cram Sheet from your notes"];
     return {
       label: "Exam",
       title: today ? countdownLabel(days) : "Exam prep",
-      meta: s.exam?.answered ? [`${s.exam.answered} practice answers`, `${Math.round((s.exam.accuracy ?? 0) * 100)}% correct`] : ["practise questions from your notes"],
+      meta,
     };
   }
   const paper = s.paper?.papers.find((p) => p.status !== "read");
@@ -500,11 +507,14 @@ function TodayCard({ sessions, today }: { sessions: LibrarySession[]; today: str
   for (const s of sessions) {
     const days = s.kind === "exam" ? daysUntil(s.exam?.examDate ?? null, today) : null;
     if (days === null || days < 0 || days > 14) continue;
+    const sheets = s.exam?.sheetsBuilt ?? 0;
+    const formulas = s.exam?.formulaCount ?? 0;
+    const sub = sheets > 0 ? `${sheets}/${s.docs.length} cram sheets${formulas ? ` · ${formulas} formulas` : ""}` : "cram sheet & recall mask";
     items.push({
       key: `exam-${s.id}`,
       href: `/session/${s.id}`,
       title: countdownLabel(days),
-      meta: `${s.title}${s.exam?.answered ? ` · ${Math.round((s.exam.accuracy ?? 0) * 100)}% correct so far` : " · practise from your notes"}`,
+      meta: `${s.title} · ${sub}`,
       tone: "exam",
     });
   }
@@ -571,7 +581,8 @@ function SessionCard({ s, today, pinned = false, onPin }: { s: LibrarySession; t
   const goal = goalOf(s);
   const next = s.study?.open[0];
   const examDays = s.kind === "exam" && today ? daysUntil(s.exam?.examDate ?? null, today) : null;
-  const accuracy = s.exam?.answered ? Math.round((s.exam.accuracy ?? 0) * 100) : null;
+  const examSheets = s.exam?.sheetsBuilt ?? 0;
+  const examFormulas = s.exam?.formulaCount ?? 0;
 
   return (
     <article className="group relative flex h-full flex-col rounded-2xl border border-ink bg-panel p-5 transition-[translate,box-shadow] duration-300 ease-fluid hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-hard">
@@ -634,27 +645,43 @@ function SessionCard({ s, today, pinned = false, onPin }: { s: LibrarySession; t
             />
           </>
         )}
-        {/* Exam prep has no plan to complete: the countdown and how practice is going, not a progress bar. */}
+        {/* Exam prep: countdown + real Cram Sheet & formula coverage from your notes. */}
         {s.kind === "exam" && (
           <>
             <p className="flex items-baseline justify-between gap-3">
               <span className="text-sm font-medium" suppressHydrationWarning>
                 {today ? countdownLabel(examDays) : " "}
               </span>
-              {accuracy !== null && (
+              {examSheets > 0 && (
                 <span className="flex items-center gap-1.5 font-mono text-xs text-muted">
-                  <span aria-hidden className={`size-2 rounded-full ${accuracy >= 70 ? "bg-ok" : accuracy >= 50 ? "bg-warn" : "bg-danger"}`} />
-                  {accuracy}% correct
+                  <span aria-hidden className="size-2 rounded-full bg-brand border border-ink/50" />
+                  {examFormulas ? `${examFormulas} formulas` : `${examSheets} sheet${examSheets === 1 ? "" : "s"}`}
                 </span>
               )}
             </p>
-            <Footer left={s.exam?.answered ? `${s.exam.answered} practice answers` : "No practice yet"} right={ago(s.updatedAt)} />
+            <Footer
+              left={
+                !s.docs.length
+                  ? "Add slides or past papers"
+                  : examSheets > 0
+                    ? `${examSheets}/${s.docs.length} cram sheet${s.docs.length === 1 ? "" : "s"} ready`
+                    : "Cram sheet ready to build"
+              }
+              right={ago(s.updatedAt)}
+            />
           </>
         )}
         {s.kind === "paper" && s.paper && (
           <>
             {s.paper.total > 0 && <PaperDots papers={s.paper.papers} />}
-            <Footer left={s.paper.total ? `${s.paper.done} of ${s.paper.total} read` : "Add papers to start"} right={ago(s.updatedAt)} />
+            <Footer
+              left={
+                s.paper.total
+                  ? `${s.paper.done} of ${s.paper.total} read${s.paper.xraysBuilt ? ` · ${s.paper.xraysBuilt} X-Rayed` : ""}`
+                  : "Add papers to start"
+              }
+              right={ago(s.updatedAt)}
+            />
           </>
         )}
       </div>

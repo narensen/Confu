@@ -10,7 +10,7 @@ import { useModal } from "@/components/Modal";
 export const HOW_TO: [string, string][] = [
   ["Select text", "in the PDF to ask a doubt, decode the intuition or math, critique a claim, or check context."],
   ["Hover refs & equations", "like [14], Fig. 2, Table 1, or Eq. (3) in a paper to peek at them inline — and pin them floating while you scroll."],
-  ["Capture", "in the toolbar, then drag over any figure, table or equation to have it read by a vision model or pinned to the viewer."],
+  ["Capture & Paste", "drag over any figure, table or equation to explain, hint, mask, or pin across tabs — or paste a screenshot/handwritten work directly into chat."],
   ["Sources", "under the message box picks which files the tutor may cite, and whether every answer must cite a page."],
 ];
 
@@ -41,14 +41,14 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
     keys: [
       ["g", "Jump to any section, figure, equation, symbol or ref (⇧↵ pins it)"],
       ["c", "Capture a figure, table or equation to explain or pin"],
-      ["m", "Recall Mask: hide your PDF highlights to self-test on the page"],
+      ["m", "Recall Mask: hide highlights or draw occlusion boxes right on the PDF"],
       ["j  k", "Smooth scroll down / up"],
       ["[  ]", "Previous / next open file"],
       ["Alt [", "Jump back to the page you came from"],
       ["Shift W", "Close this file's tab (it stays in Files)"],
       ["n", "Open the next topic's pages"],
       ["z", "Full screen on or off"],
-      ["Ctrl F  ⌘ F", "Search in this file"],
+      ["Ctrl F  ⌘ F", "Search in this file (⇧F searches all files)"],
     ],
   },
   { group: "Anywhere", keys: [["Ctrl K  ⌘ K", "Go to a session, a place or a tool"], ["?", "This list"], ["Esc", "Close a dialog"]] },

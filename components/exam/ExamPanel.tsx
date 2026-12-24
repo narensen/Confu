@@ -531,6 +531,15 @@ export function ExamPanel({
                   >
                     {copied ? "Copied ✓" : "Copy all .md"}
                   </button>
+                  <a
+                    href={`/api/export/session?id=${sessionId}&format=anki`}
+                    download
+                    onClick={() => track("export.anki")}
+                    title="Export all Cram Sheet formulas & pitfalls with native MathJax to Anki (File → Import)"
+                    className={`${ghostButtonClass} py-1.5 text-xs`}
+                  >
+                    Anki (.txt)
+                  </a>
                 </>
               )}
             </div>

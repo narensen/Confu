@@ -239,7 +239,17 @@ export function DocTabs({ docs, activeId, uploadStatus, onSelect, onAdd, onClose
             <div
               key={d.id}
               data-tab-id={d.id}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  onClose(d);
+                }
+              }}
               onPointerDown={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  return;
+                }
                 if (!canMove || e.button !== 0) return;
                 if ((e.target as HTMLElement).closest("[data-tab-close]")) return;
                 pending.current = { id: d.id, x: e.clientX };

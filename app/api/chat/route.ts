@@ -37,9 +37,13 @@ const Body = z.object({
   highlightId: z.uuid().nullable().optional(),
   // Files this question may cite. Absent means the whole session, as before.
   documentIds: z.array(z.uuid()).max(60).optional(),
+  // Optional pasted/attached image (handwritten solution, whiteboard photo, screenshot).
+  image: z.string().regex(/^data:image\/(jpeg|png|webp);base64,/).optional(),
   // Prepare the lesson and hand it to a harness on the student's computer.
   local: z.boolean().optional(),
 });
+
+const MAX_CHAT_IMAGE_BYTES = 3_800_000;
 
 const HISTORY_TURNS = 8;
 
@@ -67,8 +71,14 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new Response("Invalid request", { status: 400 });
-  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, local = false } = parsed.data;
-  if (action === "chat" && !message?.trim() && !selection) return new Response("Empty message", { status: 400 });
+  const { sessionId, documentId = null, action, message, page = null, topicId, selection = null, highlightId = null, documentIds, image, local = false } = parsed.data;
+  if (action === "chat" && !message?.trim() && !selection && !image) return new Response("Empty message", { status: 400 });
+  if (image) {
+    const rawBytes = Buffer.from(image.slice(image.indexOf(",") + 1), "base64").byteLength;
+    if (rawBytes > MAX_CHAT_IMAGE_BYTES) {
+      return Response.json({ error: "Image is too large — try a smaller screenshot or crop." }, { status: 413 });
+    }
+  }
 
   const state = await loadTutorState(supabase, sessionId);
   if (!state.session) return new Response("Not found", { status: 404 });
@@ -218,12 +228,17 @@ export async function POST(request: Request) {
       });
   const system = prompt + saved;
   const examAction = action.startsWith("exam_");
-  const instruction =
+  const baseInstruction =
     ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message)) ||
     ((isExam || examAction) && buildExamInstruction(action, materials, sel, shownCurrent, message)) ||
     buildUserInstruction({ action, message, materials, selection: sel, topic, figure });
+  const instruction = image
+    ? message?.trim()
+      ? `${baseInstruction}\n\n[The student also attached an image — read every equation, handwritten step, diagram, or label in it carefully and address it directly.]`
+      : "Look carefully at the image the student attached (handwritten work, screenshot, diagram, or problem). Read it thoroughly and help them with it clearly — if it is their own worked attempt, check each step gently and pinpoint the exact step where anything goes wrong."
+    : baseInstruction;
   const multi = materials.length > 1;
-  const display = displayUserTurn({
+  const baseDisplay = displayUserTurn({
     action,
     message,
     selection: sel,
@@ -232,6 +247,7 @@ export async function POST(request: Request) {
     topicTitle: isPaper || (paperAction && paper) ? paper?.title : topic?.title,
     citeLabels,
   });
+  const display = image ? (baseDisplay.trim() ? `${baseDisplay}\n\n_(Attached image)_` : "_(Attached image)_") : baseDisplay;
 
   // Strip first, then cut. A stored scratchpad is usually the start of the
   // message; slicing first would keep the scratchpad and drop the answer,
@@ -264,20 +280,28 @@ export async function POST(request: Request) {
 
   // Paper sessions (and explicit follow-up searches) get scholarly tools. One
   // tool round, then an answer: a second hop resends the whole prompt.
-  const tools = (isPaper || action === "paper_followups") && !citeMode ? PAPER_TOOLS : undefined;
+  // Multimodal image turns use MODELS.vision directly without tool schemas.
+  const tools = !image && (isPaper || action === "paper_followups") && !citeMode ? PAPER_TOOLS : undefined;
   const MAX_TOOL_ROUNDS = 1;
+  const activeModel = image ? MODELS.vision : MODELS.chat;
+  const userContent: ChatCompletionMessageParam["content"] = image
+    ? [
+        { type: "text", text: instruction },
+        { type: "image_url", image_url: { url: image } },
+      ]
+    : instruction;
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: system },
     ...pastTurns,
-    { role: "user", content: instruction },
+    { role: "user", content: userContent },
   ];
   const askModel = (round: number) =>
     groq.chat.completions.create({
-      model: MODELS.chat,
+      model: activeModel,
       messages,
       stream: true,
-      temperature: 0.5,
-      ...modelBudget(MODELS.chat, 1800),
+      temperature: image ? 0.35 : 0.5,
+      ...modelBudget(activeModel, 1800),
       // On the last round, force an answer from what's been gathered.
       ...(tools ? { tools, tool_choice: round < MAX_TOOL_ROUNDS ? ("auto" as const) : ("none" as const) } : {}),
     });

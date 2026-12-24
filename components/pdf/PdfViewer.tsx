@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -67,11 +67,16 @@ function writeLarge(on: boolean) {
 
 async function rangedSource(url: string): Promise<PdfSource> {
   try {
-    const head = await fetch(url, { method: "HEAD" });
-    const length = Number(head.headers.get("content-length"));
-    if (!head.ok || !length) return url;
-    const first = await fetch(url, { headers: { Range: `bytes=0-${Math.min(length, FIRST_CHUNK) - 1}` } });
+    // Fire HEAD (for total Content-Length even when CORS hides Content-Range)
+    // and the first 512 KB range chunk IN PARALLEL — 1 round-trip instead of 2.
+    const [head, first] = await Promise.all([
+      fetch(url, { method: "HEAD" }),
+      fetch(url, { headers: { Range: `bytes=0-${FIRST_CHUNK - 1}` } }),
+    ]);
     if (first.status !== 206) return url;
+    const rangeMatch = /\/(\d+)$/.exec(first.headers.get("content-range") ?? "");
+    const length = rangeMatch ? Number(rangeMatch[1]) : head.ok ? Number(head.headers.get("content-length")) : 0;
+    if (!length) return url;
     const transport = new pdfjs.PDFDataRangeTransport(length, new Uint8Array(await first.arrayBuffer()));
     transport.requestDataRange = (begin: number, end: number) => {
       void fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` } })
@@ -120,6 +125,8 @@ type Props = {
   isExam?: boolean;
   examSheet?: ExamSheet | null;
   docLabel?: string;
+  // All PDFs in this session so Ctrl+F / Ctrl+Shift+F can search across every file (zero AI).
+  sessionDocs?: { id: string; label: string; title: string }[];
   paperStatus?: PaperStatus;
   onMarkRead?: () => void;
   onPaperIndex?: (index: PaperIndex, renderCrop: (page: number, rect: Rect) => Promise<string | null>) => void;
@@ -147,7 +154,7 @@ type Popover =
 type Draft = { page: number; x0: number; y0: number; x1: number; y1: number };
 
 type PDFDocument = Parameters<typeof resolveOutline>[0];
-type Hit = { page: number; count: number; before: string; match: string; after: string };
+type Hit = { page: number; count: number; before: string; match: string; after: string; docId?: string; docLabel?: string; docTitle?: string };
 type Search = { q: string; hits: Hit[]; loading: boolean; index: number };
 
 const THEMES: ReaderTheme[] = ["light", "sepia", "night"];
@@ -251,11 +258,12 @@ function cropCanvas(pageEl: HTMLElement, rect: Rect): string | null {
   return out.toDataURL("image/jpeg", 0.92);
 }
 
-export default function PdfViewer(props: Props) {
+const PdfViewer = memo(function PdfViewer(props: Props) {
   const {
     url,
     documentId,
     docLabel,
+    sessionDocs,
     initialPage,
     goTo,
     highlights,
@@ -302,6 +310,10 @@ export default function PdfViewer(props: Props) {
   // Paper X-Ray: client-side index of figures, tables, equations, callouts & refs.
   const [paperIndex, setPaperIndex] = useState<PaperIndex | null>(null);
   const [xrayAnchor, setXrayAnchor] = useState<XRayAnchor | null>(null);
+  const overlayOpenRef = useRef({ popover: false, xray: false });
+  useEffect(() => {
+    overlayOpenRef.current = { popover: Boolean(popover), xray: Boolean(xrayAnchor) };
+  }, [popover, xrayAnchor]);
   const xrayOpenTimer = useRef<number | null>(null);
   const xrayCloseTimer = useRef<number | null>(null);
   const [localPins, setLocalPins] = useState<StickyPin[]>([]);
@@ -382,11 +394,13 @@ export default function PdfViewer(props: Props) {
   const [noteText, setNoteText] = useState<string | null>(null);
   const [outline, setOutline] = useState<OutlineItem[] | null>(null);
   const [query, setQuery] = useState("");
+  const [searchScope, setSearchScope] = useState<"doc" | "all">("doc");
   const [search, setSearch] = useState<Search | null>(null);
   const latestQuery = useRef("");
   const searchInput = useRef<HTMLInputElement>(null);
 
-  const openSearch = useCallback(() => {
+  const openSearch = useCallback((scope?: "doc" | "all") => {
+    if (scope) setSearchScope(scope);
     setPanel("search");
     requestAnimationFrame(() => searchInput.current?.select());
   }, []);
@@ -656,27 +670,43 @@ export default function PdfViewer(props: Props) {
     };
   }, [zoomTo]);
 
+  const scrollRaf = useRef(0);
+  useEffect(() => () => { if (scrollRaf.current) window.cancelAnimationFrame(scrollRaf.current); }, []);
+
+  // rAF-throttled O(log N) binary-search page tracker — avoids layout thrashing
+  // and unnecessary state updates on every scroll pixel (even on 300-page textbooks).
   const onScroll = useCallback(() => {
-    setPopover(null);
-    setXrayAnchor(null);
-    if (largeText) return;
-    const root = scrollRef.current;
-    // While the document reloads its pages are unmounted and the scroll resets
-    // to the top; don't mistake that for the student scrolling to page 1.
-    if (!root || !slotRefs.current[0]?.isConnected || resizing.current) return;
-    const line = root.scrollTop + root.clientHeight * 0.35;
-    let inView = 1;
-    for (let i = 0; i < numPages; i++) {
-      const el = slotRefs.current[i];
-      if (el && el.offsetTop <= line) inView = i + 1;
-      else break;
-    }
-    setCurrent(inView);
-    if (inView !== pageRef.current) {
-      pageRef.current = inView;
-      setPageInput(String(inView));
-      onPageChange(inView);
-    }
+    if (overlayOpenRef.current.popover) setPopover(null);
+    if (overlayOpenRef.current.xray) setXrayAnchor(null);
+    if (largeText || scrollRaf.current) return;
+    scrollRaf.current = window.requestAnimationFrame(() => {
+      scrollRaf.current = 0;
+      const root = scrollRef.current;
+      // While the document reloads its pages are unmounted and the scroll resets
+      // to the top; don't mistake that for the student scrolling to page 1.
+      if (!root || !slotRefs.current[0]?.isConnected || resizing.current || numPages < 1) return;
+      const line = root.scrollTop + root.clientHeight * 0.35;
+      let lo = 0;
+      let hi = numPages - 1;
+      let best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const el = slotRefs.current[mid];
+        if (el && el.offsetTop <= line) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      const inView = best + 1;
+      if (inView !== pageRef.current) {
+        pageRef.current = inView;
+        setCurrent(inView);
+        setPageInput(String(inView));
+        onPageChange(inView);
+      }
+    });
   }, [largeText, numPages, onPageChange]);
 
   // Text selection → action popover.
@@ -716,10 +746,10 @@ export default function PdfViewer(props: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The browser's find can't see pages that aren't rendered yet, so
-      // Ctrl/Cmd+F searches the whole PDF instead.
+      // Ctrl/Cmd+F searches the whole PDF (and Ctrl/Cmd+Shift+F searches all files in the session).
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        openSearch();
+        openSearch(e.shiftKey && (sessionDocs?.length ?? 0) > 1 ? "all" : undefined);
         return;
       }
       // Alt+[ returns to the page you jumped from.
@@ -778,13 +808,36 @@ export default function PdfViewer(props: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPage, highlights.length, isExam, jumpBack, largeText, onSaveMaskRegion, openSearch]);
+  }, [goPage, highlights.length, isExam, jumpBack, largeText, onSaveMaskRegion, openSearch, sessionDocs]);
 
-  // Search: the stored page text when we have it (fast, includes OCR'd
-  // pages), otherwise the PDF's own text layer, page by page.
+  // Search: the stored page text when we have it (fast, includes OCR'd pages,
+  // and supports searching across every PDF in the session), otherwise the
+  // open PDF's own text layer, page by page.
   const findInDocument = useCallback(
-    async (q: string): Promise<Hit[]> => {
+    async (q: string, scope: "doc" | "all"): Promise<Hit[]> => {
       const needle = q.toLowerCase();
+      if (scope === "all" && sessionDocs && sessionDocs.length > 1) {
+        const pattern = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+        const byId = new Map(sessionDocs.map((d, idx) => [d.id, { ...d, order: d.id === documentId ? -1 : idx }]));
+        const { data, error } = await createClient()
+          .from("document_pages")
+          .select("document_id, page_number, content")
+          .in("document_id", sessionDocs.map((d) => d.id))
+          .ilike("content", pattern)
+          .order("page_number")
+          .limit(500);
+        if (!error && data) {
+          const rows = (data as { document_id: string; page_number: number; content: string }[]).sort(
+            (a, b) => (byId.get(a.document_id)?.order ?? 999) - (byId.get(b.document_id)?.order ?? 999) || a.page_number - b.page_number,
+          );
+          return rows.flatMap((r) => {
+            const h = hitIn(r.page_number, r.content, needle);
+            if (!h) return [];
+            const meta = byId.get(r.document_id);
+            return [{ ...h, docId: r.document_id, docLabel: meta?.label, docTitle: meta?.title }];
+          });
+        }
+      }
       if (documentId) {
         const pattern = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
         const { data, error } = await createClient()
@@ -797,7 +850,7 @@ export default function PdfViewer(props: Props) {
         if (!error && data) {
           return (data as { page_number: number; content: string }[]).flatMap((r) => {
             const h = hitIn(r.page_number, r.content, needle);
-            return h ? [h] : [];
+            return h ? [{ ...h, docId: documentId, docLabel }] : [];
           });
         }
       }
@@ -805,46 +858,60 @@ export default function PdfViewer(props: Props) {
       if (!pdf) return [];
       const hits: Hit[] = [];
       for (let p = 1; p <= pdf.numPages && hits.length < 500; p++) {
-        if (latestQuery.current !== q) break; // a newer search started
+        if (latestQuery.current !== `${scope}:${q}`) break; // a newer search started
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
         const text = content.items.map((it) => ("str" in it ? it.str : "")).join(" ");
         const h = hitIn(p, text, needle);
-        if (h) hits.push(h);
+        if (h) hits.push({ ...h, docId: documentId, docLabel });
       }
       return hits;
     },
-    [documentId],
+    [docLabel, documentId, sessionDocs],
   );
 
   const searchTimer = useRef<number | null>(null);
-  function runSearch(raw: string) {
+  function runSearch(raw: string, scopeOverride?: "doc" | "all") {
+    const scope = scopeOverride ?? searchScope;
     setQuery(raw);
     const q = raw.trim();
-    latestQuery.current = q;
+    latestQuery.current = `${scope}:${q}`;
     if (searchTimer.current) window.clearTimeout(searchTimer.current);
     if (q.length < 2) {
       setSearch(null);
       return;
     }
-    setSearch((s) => ({ q, hits: s?.q === q ? s.hits : [], loading: true, index: 0 }));
+    setSearch((s) => ({ q, hits: s?.q === q && !scopeOverride ? s.hits : [], loading: true, index: 0 }));
     searchTimer.current = window.setTimeout(async () => {
-      const hits = await findInDocument(q);
-      if (latestQuery.current !== q) return;
-      // Start from the first match at or after the page being read.
-      const from = hits.findIndex((h) => h.page >= pageRef.current);
+      const hits = await findInDocument(q, scope);
+      if (latestQuery.current !== `${scope}:${q}`) return;
+      // Start from the first match at or after the page being read (in the open file).
+      const from = hits.findIndex((h) => (!h.docId || h.docId === documentId) && h.page >= pageRef.current);
       const index = from === -1 ? 0 : from;
       setSearch({ q, hits, loading: false, index });
-      if (hits.length) goPage(hits[index].page, true);
-      track("reader.search", { results: hits.length });
-    }, 260);
+      if (hits.length) {
+        const first = hits[index];
+        if (!first.docId || first.docId === documentId) goPage(first.page, true);
+      }
+      track("reader.search", { results: hits.length, allFiles: scope === "all" });
+    }, 220);
+  }
+
+  function changeSearchScope(next: "doc" | "all") {
+    setSearchScope(next);
+    if (query.trim().length >= 2) runSearch(query, next);
   }
 
   function goHit(dir: 1 | -1, to?: number) {
     if (!search?.hits.length) return;
     const index = to ?? (search.index + dir + search.hits.length) % search.hits.length;
     setSearch({ ...search, index });
-    goPage(search.hits[index].page, true);
+    const hit = search.hits[index];
+    if (hit.docId && hit.docId !== documentId && onJumpDoc) {
+      onJumpDoc(hit.page, hit.docId);
+    } else {
+      goPage(hit.page, true, true);
+    }
   }
 
   // Wrap search matches AND live inline paper references in the text layer.
@@ -877,7 +944,8 @@ export default function PdfViewer(props: Props) {
       return paperIndex ? tagPaperRefsHtml(str, paperIndex) : escapeHtml(str);
     };
   }, [activeQuery, hasPaperRefs, paperIndex]);
-  const currentHitPage = activeQuery && search?.hits.length ? search.hits[search.index]?.page : null;
+  const activeHit = activeQuery && search?.hits.length ? search.hits[search.index] : null;
+  const currentHitPage = activeHit && (!activeHit.docId || activeHit.docId === documentId) ? activeHit.page : null;
   const totalMatches = search?.hits.reduce((s, h) => s + h.count, 0) ?? 0;
 
   // Outline: use PDF bookmarks, falling back to Paper X-Ray detected headings.
@@ -1308,7 +1376,7 @@ export default function PdfViewer(props: Props) {
             }
           }
         }}
-        className="pdf-scroll relative min-h-0 flex-1 overflow-auto"
+        className="pdf-scroll relative min-h-0 flex-1 overflow-auto overscroll-contain"
       >
         {largeText && (
           <article data-slot={current} className="mx-auto w-full max-w-[68ch] px-6 py-9">
@@ -1380,13 +1448,13 @@ export default function PdfViewer(props: Props) {
             </button>
           </div>
         ) : !source ? (
-          <p className="p-8 text-center text-sm text-muted">Loading PDF…</p>
+          <PdfLoadingSkeleton width={pageWidth} />
         ) : (
           <Document
             file={source}
             options={PDF_OPTIONS}
             suspense={false}
-            loading={<p className="p-8 text-center text-sm text-muted">Loading PDF…</p>}
+            loading={<PdfLoadingSkeleton width={pageWidth} />}
             onLoadError={(e) => {
               console.error("PDF load failed", e);
               setLoadError("Couldn't open this PDF. Check your network or reload.");
@@ -1442,7 +1510,7 @@ export default function PdfViewer(props: Props) {
                     slotRefs.current[i] = el;
                   }}
                   className={`pdf-page relative shrink-0 border border-ink bg-[#ffffff] shadow-[4px_4px_0_0_rgba(13,13,12,0.12)] ${regionMode || drawMaskMode ? "region-mode" : ""}`}
-                  style={{ width: pageWidth, height }}
+                  style={{ width: pageWidth, height, contain: isNear(n) ? "layout style" : "strict" }}
                 >
                   {isNear(n) && (
                     <Page
@@ -1707,9 +1775,13 @@ export default function PdfViewer(props: Props) {
           <SearchPanel
             inputRef={searchInput}
             query={query}
+            scope={searchScope}
+            fileCount={sessionDocs?.length ?? 1}
+            currentDocId={documentId}
             search={search}
             totalMatches={totalMatches}
             onQuery={runSearch}
+            onScope={changeSearchScope}
             onStep={(dir) => goHit(dir)}
             onPick={(i) => goHit(1, i)}
             onClose={() => setPanel(null)}
@@ -1946,6 +2018,36 @@ export default function PdfViewer(props: Props) {
       )}
     </div>
   );
+});
+
+export default PdfViewer;
+
+function PdfLoadingSkeleton({ width }: { width: number }) {
+  const w = Math.min(Math.max(280, width), 760);
+  const h = Math.round(w * 1.32);
+  return (
+    <div className="flex w-full flex-col items-center px-6 py-6" aria-label="Loading PDF" role="status">
+      <div
+        className="flex flex-col gap-4 border border-ink/25 bg-panel p-8 shadow-[4px_4px_0_0_rgba(13,13,12,0.08)]"
+        style={{ width: w, maxWidth: "100%", height: Math.min(h, 920) }}
+      >
+        <div className="skeleton h-6 w-2/3 rounded" />
+        <div className="skeleton h-3.5 w-1/3 rounded" />
+        <div className="mt-4 space-y-2.5">
+          <div className="skeleton h-3 w-full rounded" />
+          <div className="skeleton h-3 w-11/12 rounded" />
+          <div className="skeleton h-3 w-5/6 rounded" />
+          <div className="skeleton h-3 w-full rounded" />
+        </div>
+        <div className="skeleton mt-4 h-36 w-full rounded-lg" />
+        <div className="mt-2 space-y-2.5">
+          <div className="skeleton h-3 w-full rounded" />
+          <div className="skeleton h-3 w-10/12 rounded" />
+          <div className="skeleton h-3 w-4/5 rounded" />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // A note pinned in the page margin, next to its passage.
@@ -2023,18 +2125,26 @@ function NoteMarker({
 function SearchPanel({
   inputRef,
   query,
+  scope,
+  fileCount,
+  currentDocId,
   search,
   totalMatches,
   onQuery,
+  onScope,
   onStep,
   onPick,
   onClose,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   query: string;
+  scope: "doc" | "all";
+  fileCount: number;
+  currentDocId?: string;
   search: Search | null;
   totalMatches: number;
   onQuery: (v: string) => void;
+  onScope: (s: "doc" | "all") => void;
   onStep: (dir: 1 | -1) => void;
   onPick: (index: number) => void;
   onClose: () => void;
@@ -2049,9 +2159,10 @@ function SearchPanel({
       : hits.length
         ? `${search.index + 1} of ${hits.length}`
         : "No matches";
+  const uniqueFiles = new Set(hits.map((h) => h.docId).filter(Boolean)).size;
 
   return (
-    <div className="animate-pop absolute top-3 right-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[min(26rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-xl border border-ink bg-panel shadow-hard">
+    <div className="animate-pop absolute top-3 right-3 z-20 flex max-h-[calc(100%-1.5rem)] w-[min(27rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-xl border border-ink bg-panel shadow-hard">
       <form
         className="flex items-center gap-1 p-1.5"
         onSubmit={(e) => {
@@ -2073,19 +2184,19 @@ function SearchPanel({
               onStep(-1);
             }
           }}
-          placeholder="Search this PDF"
-          aria-label="Search this PDF"
+          placeholder={scope === "all" && fileCount > 1 ? `Search all ${fileCount} files…` : "Search this PDF"}
+          aria-label={scope === "all" && fileCount > 1 ? `Search all ${fileCount} files` : "Search this PDF"}
           className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm outline-none"
         />
         <span aria-live="polite" className="shrink-0 px-1 font-mono text-xs whitespace-nowrap text-muted tabular-nums">
           {status}
         </span>
-        <ToolButton label="Previous page with a match (Shift+Enter)" disabled={hits.length < 2} onClick={() => onStep(-1)}>
+        <ToolButton label="Previous match (Shift+Enter)" disabled={hits.length < 2} onClick={() => onStep(-1)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
             <path d="m18 15-6-6-6 6" />
           </svg>
         </ToolButton>
-        <ToolButton label="Next page with a match (Enter)" disabled={hits.length < 2} onClick={() => onStep(1)}>
+        <ToolButton label="Next match (Enter)" disabled={hits.length < 2} onClick={() => onStep(1)}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
             <path d="m6 9 6 6 6-6" />
           </svg>
@@ -2094,32 +2205,65 @@ function SearchPanel({
           <span className="text-sm">✕</span>
         </ToolButton>
       </form>
+      {fileCount > 1 && (
+        <div className="flex items-center justify-between gap-2 border-t border-line bg-paper/60 px-2.5 py-1.5 text-[11px]">
+          <div className="inline-flex rounded-md border border-ink/20 bg-panel p-0.5">
+            <button
+              type="button"
+              onClick={() => onScope("doc")}
+              className={`rounded px-2 py-0.5 font-medium transition ${scope === "doc" ? "bg-ink text-on-ink" : "text-muted hover:text-ink"}`}
+            >
+              This file
+            </button>
+            <button
+              type="button"
+              onClick={() => onScope("all")}
+              className={`rounded px-2 py-0.5 font-medium transition ${scope === "all" ? "bg-ink text-on-ink" : "text-muted hover:text-ink"}`}
+            >
+              All files ({fileCount})
+            </button>
+          </div>
+          <span className="font-mono text-[10px] text-muted">Ctrl+Shift+F</span>
+        </div>
+      )}
       {hits.length > 0 && (
         <>
           <p className="border-t border-line px-3 pt-2 pb-1 font-mono text-xs tracking-wider text-muted uppercase">
             {totalMatches} {totalMatches === 1 ? "match" : "matches"} on {hits.length} {hits.length === 1 ? "page" : "pages"}
+            {scope === "all" && uniqueFiles > 1 ? ` across ${uniqueFiles} files` : ""}
           </p>
           <ul className="min-h-0 overflow-y-auto px-1.5 pb-1.5">
-            {hits.map((h, i) => (
-              <li key={h.page}>
-                <button
-                  type="button"
-                  ref={i === search!.index ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-                  onClick={() => onPick(i)}
-                  className={`flex w-full gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs transition ${i === search!.index ? "bg-paper" : "hover:bg-paper/60"}`}
-                >
-                  <span className="w-11 shrink-0 font-mono text-xs text-muted">p. {h.page}</span>
-                  <span className="line-clamp-2 min-w-0 flex-1 leading-snug text-ink/80">
-                    {h.before && "…"}
-                    {h.before}
-                    <mark className="rounded-sm bg-brand px-0.5 text-ink">{h.match}</mark>
-                    {h.after}
-                    {h.after && "…"}
-                  </span>
-                  {h.count > 1 && <span className="shrink-0 font-mono text-xs text-muted">×{h.count}</span>}
-                </button>
-              </li>
-            ))}
+            {hits.map((h, i) => {
+              const otherFile = scope === "all" && h.docId && h.docId !== currentDocId;
+              return (
+                <li key={`${h.docId ?? "d"}-${h.page}`}>
+                  <button
+                    type="button"
+                    ref={i === search!.index ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
+                    onClick={() => onPick(i)}
+                    title={h.docTitle ? `${h.docLabel ? `${h.docLabel} · ` : ""}${h.docTitle}` : undefined}
+                    className={`flex w-full gap-2.5 rounded-lg px-2 py-1.5 text-left text-xs transition ${i === search!.index ? "bg-paper" : "hover:bg-paper/60"}`}
+                  >
+                    <span className="shrink-0 font-mono text-xs text-muted">
+                      {scope === "all" && h.docLabel && (
+                        <span className={`mr-1 rounded px-1 py-px text-[10px] ${otherFile ? "bg-ink/10 text-ink" : "bg-brand/70 text-ink"}`}>
+                          {h.docLabel}
+                        </span>
+                      )}
+                      p. {h.page}
+                    </span>
+                    <span className="line-clamp-2 min-w-0 flex-1 leading-snug text-ink/80">
+                      {h.before && "…"}
+                      {h.before}
+                      <mark className="rounded-sm bg-brand px-0.5 text-ink">{h.match}</mark>
+                      {h.after}
+                      {h.after && "…"}
+                    </span>
+                    {h.count > 1 && <span className="shrink-0 font-mono text-xs text-muted">×{h.count}</span>}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

@@ -75,6 +75,7 @@ export type PanelProps = {
   onUnsaveAnswer: (id: string) => void;
   busy: string | null;
   onSend: (req: SendRequest) => void;
+  onRetry?: () => void;
   onStop?: () => void; // only while an answer is being written
   reading: string | null; // "D1 · p. 2": the page the tutor reads along with
   onJump: (page: number, docId?: string | null) => void;
@@ -179,6 +180,7 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             activeTopic={props.activeTopic}
             topics={topics}
             onSend={props.onSend}
+            onRetry={props.onRetry}
             onStop={props.onStop}
             reading={props.reading}
             onJump={props.onJump}

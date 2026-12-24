@@ -202,4 +202,6 @@ export type ChatMessage = {
   document_id: string | null;
   highlight_id: string | null;
   created_at: string;
+  // Ephemeral client-only preview for pasted/attached screenshots in the current session.
+  image?: string | null;
 };

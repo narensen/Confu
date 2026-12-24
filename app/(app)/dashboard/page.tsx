@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import { Library, type LibrarySession, type NextStep } from "@/components/dashboard/Library";
 import { getCurrentRole, requireUser } from "@/lib/dal";
+import type { ExamSheet } from "@/lib/exam";
 import { getKeyInfo } from "@/lib/groq-keys";
 import { isOwner } from "@/lib/plans";
-import { paperStatus, type PaperStatus } from "@/lib/paper";
+import { paperStatus, type PaperStatus, type PaperXRay } from "@/lib/paper";
 import { createClient } from "@/lib/supabase/server";
 import { docLabel, type SessionKind } from "@/lib/types";
 import { logError } from "@/lib/log";
@@ -52,10 +53,17 @@ type Row = {
   exam_date: string | null;
   updated_at: string;
   archived_at?: string | null;
-  documents: { id: string; title: string; page_count: number; status: string; last_page: number | null; updated_at: string }[];
+  documents: {
+    id: string;
+    title: string;
+    page_count: number;
+    status: string;
+    last_page: number | null;
+    updated_at: string;
+    meta?: { exam_sheet?: ExamSheet | null; xray?: PaperXRay | null } | null;
+  }[];
   study_plans: { goal: string; goal_title: string; deadline: string; plan_topics: TopicRow[] } | null;
   paper_reviews: { document_id: string; target_pass: number; passes_done: number }[];
-  exam_attempts: { score: number }[];
 };
 
 async function LibraryLoader() {
@@ -65,12 +73,10 @@ async function LibraryLoader() {
     supabase
       .from("study_sessions")
       .select(
-        `id, title, kind, exam_date, updated_at,${archive ? " archived_at," : ""} documents(id, title, page_count, status, last_page, updated_at), study_plans(goal, goal_title, deadline, plan_topics(id, title, status, position, source, document_id, page_start, page_end, est_minutes, due_date)), paper_reviews(document_id, target_pass, passes_done), exam_attempts(score)`,
+        `id, title, kind, exam_date, updated_at,${archive ? " archived_at," : ""} documents(id, title, page_count, status, last_page, updated_at, meta), study_plans(goal, goal_title, deadline, plan_topics(id, title, status, position, source, document_id, page_start, page_end, est_minutes, due_date)), paper_reviews(document_id, target_pass, passes_done)`,
       )
       .order("updated_at", { ascending: false })
-      .order("position", { referencedTable: "documents" })
-      .order("created_at", { referencedTable: "exam_attempts", ascending: false })
-      .limit(200, { referencedTable: "exam_attempts" });
+      .order("position", { referencedTable: "documents" });
   let { data, error } = await load(true);
   // Before migration 0021 there's no archive column: show the library without it.
   if (error?.code === "42703" && error.message.includes("archived_at")) ({ data, error } = await load(false));
@@ -119,14 +125,17 @@ async function LibraryLoader() {
         pages: inPdf ? (t.page_start === t.page_end ? `p. ${t.page_start}` : `pp. ${t.page_start}–${t.page_end}`) : null,
       };
     };
-    const scores = (r.exam_attempts ?? []).map((a) => a.score);
     const reviews = r.paper_reviews ?? [];
-    // Every paper with its reading status (unread / reading / read).
+    // Every paper with its reading status (unread / reading / read) and X-Ray count.
     const papers = docs.map((d) => {
       const review = reviews.find((x) => x.document_id === d.id);
       const status: PaperStatus = review ? paperStatus({ passes_done: review.passes_done as 0 | 1 | 2 | 3, target_pass: review.target_pass as 1 | 2 | 3 }) : "unread";
       return { title: d.title, status };
     });
+    const xraysBuilt = r.documents.filter((d) => Boolean(d.meta?.xray?.tldr)).length;
+    const examSheets = r.documents.map((d) => d.meta?.exam_sheet).filter((s): s is ExamSheet => Boolean(s?.summary));
+    const formulaCount = examSheets.reduce((n, s) => n + (s.formulas?.length ?? 0), 0);
+    const topicCount = examSheets.reduce((n, s) => n + (s.topics?.length ?? 0), 0);
     return {
       id: r.id,
       title: r.title,
@@ -145,8 +154,17 @@ async function LibraryLoader() {
             open: topics.filter((t) => t.status !== "completed").slice(0, 8).map(step),
           }
         : null,
-      exam: r.kind === "exam" ? { examDate: r.exam_date, answered: scores.length, accuracy: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null } : null,
-      paper: r.kind === "paper" ? { total: papers.length, done: papers.filter((x) => x.status === "read").length, papers } : null,
+      exam:
+        r.kind === "exam"
+          ? {
+              examDate: r.exam_date,
+              sheetsBuilt: examSheets.length,
+              totalDocs: docs.length,
+              formulaCount,
+              topicCount,
+            }
+          : null,
+      paper: r.kind === "paper" ? { total: papers.length, done: papers.filter((x) => x.status === "read").length, xraysBuilt, papers } : null,
     };
   });
 

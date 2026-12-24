@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import type { ExamSheet } from "@/lib/exam";
 import { colorOf, HIGHLIGHT_COLORS } from "@/lib/highlights";
 import { paperNoteText, type PaperReview, type PaperXRay } from "@/lib/paper";
 import { cueFor, revealFor, type ReviewItem } from "@/lib/review";
@@ -25,7 +26,10 @@ export async function GET(request: Request) {
   const slug = session.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "confu-session";
 
   if (format === "anki") {
-    const { data } = await supabase.from("review_items").select("source, prompt, question, answer, page_number").eq("session_id", id).eq("suspended", false);
+    const [{ data }, { data: docRows }] = await Promise.all([
+      supabase.from("review_items").select("source, prompt, question, answer, page_number").eq("session_id", id).eq("suspended", false),
+      supabase.from("documents").select("id, title, position, meta").eq("session_id", id).order("position").order("created_at"),
+    ]);
     const cell = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
     const tag = `confu::${slug}`;
     const rows = ((data ?? []) as Pick<ReviewItem, "source" | "prompt" | "question" | "answer" | "page_number">[]).flatMap((item) => {
@@ -35,6 +39,34 @@ export async function GET(request: Request) {
       const front = [cue.quote ? `“${cue.quote}”` : "", cue.question].filter(Boolean).join("<br><br>");
       return [`${cell(front)}\t${cell(`${back.label}: ${back.body}`)}\t${tag} confu::${item.source}`];
     });
+    // Also export Exam Cram Sheet formulas & pitfalls and Paper X-Ray notation
+    // using Anki's native MathJax \(...\) syntax so equations render cleanly.
+    const ankiDocs = (docRows ?? []) as { id: string; title: string; meta: { exam_sheet?: ExamSheet | null; xray?: PaperXRay | null } | null }[];
+    for (const d of ankiDocs) {
+      const sheet = d.meta?.exam_sheet;
+      if (sheet) {
+        for (const f of sheet.formulas ?? []) {
+          const where = f.page ? ` (${d.title} · p. ${f.page})` : ` (${d.title})`;
+          const front = `<b>${cell(f.term)}</b><br><small>${cell(where.trim())}</small>`;
+          const parts = [f.latex ? `\\(${cell(f.latex)}\\)` : "", f.answer ? cell(f.answer) : ""].filter(Boolean);
+          if (parts.length) rows.push(`${front}\t${parts.join("<br><br>")}\t${tag} confu::exam-formula`);
+        }
+        for (const tr of sheet.traps ?? []) {
+          const where = tr.page ? ` (${d.title} · p. ${tr.page})` : ` (${d.title})`;
+          const front = `<b>Pitfall: ${cell(tr.title)}</b><br><small>${cell(where.trim())}</small>`;
+          const back = [cell(tr.detail), tr.fix ? `<b>Check:</b> ${cell(tr.fix)}` : ""].filter(Boolean).join("<br><br>");
+          if (back) rows.push(`${front}\t${back}\t${tag} confu::exam-pitfall`);
+        }
+      }
+      const xray = d.meta?.xray;
+      if (xray?.notation?.length) {
+        for (const sym of xray.notation) {
+          const where = sym.page ? `${d.title} · p. ${sym.page}` : d.title;
+          const front = `\\(${cell(sym.symbol)}\\)<br><small>${cell(where)}</small>`;
+          rows.push(`${front}\t${cell(sym.meaning)}\t${tag} confu::paper-notation`);
+        }
+      }
+    }
     const body = ["#separator:tab", "#html:true", "#tags column:3", ...rows].join("\n");
     return new Response(body, {
       headers: { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="${slug}-anki.txt"`, "Cache-Control": "no-store" },
@@ -96,8 +128,12 @@ export async function GET(request: Request) {
       if (!mine.length) continue;
       out.push(`### ${label.get(d.id)}: ${one(d.title)}`, "");
       for (const h of mine) {
-        if (h.kind === "region") out.push(`- Figure, p. ${h.page_number}: ${one((h.vlm_description ?? "").split("\n")[0]).slice(0, 300)}`);
-        else out.push(`- p. ${h.page_number} · ${HIGHLIGHT_COLORS[colorOf(h.color)].label}: “${one(h.selected_text)}”`);
+        if (h.kind === "region") {
+          const desc = one((h.vlm_description ?? "").split("\n")[0]).slice(0, 300);
+          out.push(desc ? `- Figure, p. ${h.page_number}: ${desc}` : `- Recall mask, p. ${h.page_number}`);
+        } else {
+          out.push(`- p. ${h.page_number} · ${HIGHLIGHT_COLORS[colorOf(h.color)].label}: “${one(h.selected_text)}”`);
+        }
         if (h.note) out.push(`  - Note: ${one(h.note)}`);
       }
       out.push("");
@@ -132,9 +168,43 @@ export async function GET(request: Request) {
         if (xray.evidence) out.push(`- Evidence: ${xray.evidence}`);
         out.push("");
       }
+      if (xray?.notation?.length) {
+        out.push("**Notation**", "");
+        for (const s of xray.notation) out.push(`- $${s.symbol}$${s.page ? ` (p. ${s.page})` : ""}: ${s.meaning}`);
+        out.push("");
+      }
       const note = paperNoteText(r).trim();
       if (note) {
         out.push("**Notes**", "", note, "");
+      }
+    }
+  }
+
+  const examExports = docs.filter((d) => Boolean((d.meta as { exam_sheet?: ExamSheet } | null)?.exam_sheet?.summary));
+  if (examExports.length) {
+    out.push("## Exam cram sheets", "");
+    for (const d of examExports) {
+      const sheet = (d.meta as { exam_sheet: ExamSheet }).exam_sheet;
+      out.push(`### ${label.get(d.id)}: ${one(d.title)}`, "");
+      if (sheet.summary) out.push(sheet.summary, "");
+      if (sheet.topics?.length) {
+        out.push("**Core concepts**", "");
+        for (const t of sheet.topics) out.push(`- **${t.title}** (${t.weight}, p. ${t.page}) — ${t.summary}`);
+        out.push("");
+      }
+      if (sheet.formulas?.length) {
+        out.push("**Formulas & definitions**", "");
+        for (const f of sheet.formulas) {
+          out.push(`- **${f.term}**${f.latex ? ` — $${f.latex}$` : ""}${f.page ? ` (p. ${f.page})` : ""}: ${f.answer}`);
+        }
+        out.push("");
+      }
+      if (sheet.traps?.length) {
+        out.push("**Pitfalls & edge cases**", "");
+        for (const tr of sheet.traps) {
+          out.push(`- **${tr.title}**${tr.page ? ` (p. ${tr.page})` : ""}: ${tr.detail}${tr.fix ? ` *Check:* ${tr.fix}` : ""}`);
+        }
+        out.push("");
       }
     }
   }

@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentFeedback: true,
+    optimizePackageImports: ["katex", "react-markdown", "gsap", "d3-force", "zod"],
   },
   cacheComponents: true,
   // Loaded by Node at runtime rather than bundled (it picks its platform build itself).

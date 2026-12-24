@@ -14,7 +14,7 @@ import { useModal } from "@/components/Modal";
 // Your marks, by meaning: important, definitions, confusing, examples, notes,
 // a gallery of captured figures, and the tutor answers you saved.
 
-type Filter = "all" | "saved" | HighlightColor | "notes" | "figures";
+type Filter = "all" | "saved" | HighlightColor | "notes" | "figures" | "masks";
 
 type Props = {
   sessionId: string;
@@ -60,7 +60,9 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
   );
 
   const texts = sorted.filter((h) => h.kind === "text");
-  const figures = sorted.filter((h) => h.kind === "region");
+  const isDrawnMask = (h: Highlight) => h.kind === "region" && !h.vlm_description && !h.selected_text && !h.image_path;
+  const masks = sorted.filter(isDrawnMask);
+  const figures = sorted.filter((h) => h.kind === "region" && !isDrawnMask(h));
   const counts: Record<Filter, number> = {
     all: sorted.length + saved.length,
     saved: saved.length,
@@ -70,6 +72,7 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
     green: texts.filter((h) => colorOf(h.color) === "green").length,
     notes: texts.filter((h) => h.note).length,
     figures: figures.length,
+    masks: masks.length,
   };
   const shown =
     filter === "all"
@@ -78,9 +81,11 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
         ? []
         : filter === "figures"
           ? figures
-          : filter === "notes"
-            ? texts.filter((h) => h.note)
-            : texts.filter((h) => colorOf(h.color) === filter);
+          : filter === "masks"
+            ? masks
+            : filter === "notes"
+              ? texts.filter((h) => h.note)
+              : texts.filter((h) => colorOf(h.color) === filter);
   // Saved answers come first under All: they're the tutor's words you chose to keep.
   const savedShown = filter === "all" || filter === "saved" ? saved : [];
 
@@ -150,6 +155,7 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
     ...COLOR_ORDER.map((c) => ({ id: c as Filter, label: c === "blue" ? "Definitions" : c === "green" ? "Examples" : HIGHLIGHT_COLORS[c].label, swatch: HIGHLIGHT_COLORS[c].swatch })),
     { id: "notes", label: "Notes" },
     { id: "figures", label: "Figures" },
+    { id: "masks", label: "Recall masks" },
   ];
 
   return (
@@ -196,6 +202,18 @@ export function HighlightsPanel({ sessionId, highlights, saved, onUnsaveAnswer, 
           {shown.map((h, i) =>
             h.kind === "text" ? (
               <TextCard key={h.id} h={h} i={i} label={docs.length > 1 ? labelOf(h.document_id) : undefined} busy={busy} onJump={onJump} onDelete={onDelete} onUpdate={onUpdate} onSend={onSend} />
+            ) : isDrawnMask(h) ? (
+              <li key={h.id} className="animate-enter flex items-center gap-2.5 rounded-xl border border-line bg-panel px-4 py-3 text-xs" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
+                <span aria-hidden className="size-3 shrink-0 rounded-sm border border-[#facc15]/80 bg-[#141413]" />
+                <button onClick={() => onJump(h.page_number, h.document_id)} className="font-mono font-medium underline-offset-4 hover:underline">
+                  {docs.length > 1 ? `${labelOf(h.document_id) ?? ""} ` : ""}p. {h.page_number}
+                </button>
+                <span className="text-muted">Recall mask box</span>
+                <span className="flex-1" />
+                <button onClick={() => onDelete(h)} className="text-muted hover:text-danger">
+                  Delete
+                </button>
+              </li>
             ) : (
               <li key={h.id} className="animate-enter rounded-xl border border-ink bg-panel p-4" style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}>
                 <div className="mb-2 flex items-center gap-2 text-xs">
