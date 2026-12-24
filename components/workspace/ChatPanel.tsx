@@ -138,7 +138,12 @@ export function ChatPanel({
       quicks.push({ id: "goal", label: "Set my goal", hint: "Get a phased plan across your files", run: onOpenPlan });
     }
   } else if (kind === "exam") {
-    quicks.push({ id: "practice", label: "Practise questions", hint: "Exam-style questions from your notes", run: onOpenPlan });
+    quicks.push({ id: "exam_hint", label: "Hint only", hint: "Just the next nudge — no solution spoilers", run: () => onSend({ action: "exam_hint" }) });
+    quicks.push({ id: "exam_model", label: "Exam answer", hint: "Clean exam-ready structure & steps from your notes", run: () => onSend({ action: "exam_model" }) });
+    quicks.push({ id: "exam_quiz", label: "Oral check", hint: "One sharp open-ended question from this page", run: () => onSend({ action: "exam_quiz" }) });
+    quicks.push({ id: "exam_traps", label: "Pitfalls", hint: "Edge cases, conditions & easy mix-ups here", run: () => onSend({ action: "exam_traps" }) });
+    quicks.push({ id: "exam_mnemonic", label: "Memory hook", hint: "Fast mnemonic or contrast to make it stick", run: () => onSend({ action: "exam_mnemonic" }) });
+    quicks.push({ id: "practice", label: "Cram Sheet →", hint: "Topics, KaTeX formulas & recall blur", run: onOpenPlan });
   } else if (kind === "paper" && paperFocus) {
     quicks.push({ id: "paper_intuition", label: "Intuition", hint: "Plain-English mental model + toy example", run: () => onSend({ action: "paper_intuition" }) });
     quicks.push({ id: "paper_math", label: "Decode math", hint: "Symbols, shapes & step-by-step derivation", run: () => onSend({ action: "paper_math" }) });
@@ -146,7 +151,7 @@ export function ChatPanel({
     quicks.push({ id: "paper_feynman", label: "Test me", hint: "One sharp mechanism question to check understanding", run: () => onSend({ action: "paper_feynman" }) });
     quicks.push({ id: "paper_followups", label: "Follow-ups", hint: "Find newer papers building on or challenging this", run: () => onSend({ action: "paper_followups" }) });
   }
-  if (reading && kind !== "paper") {
+  if (reading && kind !== "paper" && kind !== "exam") {
     quicks.push({ id: "explain_page", label: "Explain this page", hint: `What ${reading} says, in plain words`, run: () => onSend({ action: "chat", message: EXPLAIN_PAGE }) });
     if (kind !== "study" || !studyTopic) quicks.push({ id: "summarize_page", label: "Summarize this page", hint: `The main points of ${reading}`, run: () => onSend({ action: "chat", message: SUMMARIZE_PAGE }) });
   }
@@ -242,7 +247,7 @@ export function ChatPanel({
               (kind === "paper" ? (
                 <PaperEmptyState hasPaper={Boolean(paperFocus)} busy={Boolean(busy)} onOpenXRay={onOpenPaper ?? onOpenPlan} onPick={quick} onSend={onSend} />
               ) : kind === "exam" ? (
-                <ExamEmptyState onOpenPractice={onOpenPlan} />
+                <ExamEmptyState hasMaterial={docs.length > 0} busy={Boolean(busy)} onOpenPractice={onOpenPlan} onPick={quick} onSend={onSend} />
               ) : (
                 // The open Up next card already offers "Teach me instead".
                 <StudyEmptyState quicks={nextOpen && studyTopic ? quicks.filter((q) => q.id !== "teach") : quicks} busy={Boolean(busy)} onPick={quick} />
@@ -829,17 +834,88 @@ function PaperEmptyState({
   );
 }
 
-function ExamEmptyState({ onOpenPractice }: { onOpenPractice: () => void }) {
+function ExamEmptyState({
+  hasMaterial,
+  busy,
+  onOpenPractice,
+  onPick,
+  onSend,
+}: {
+  hasMaterial: boolean;
+  busy: boolean;
+  onOpenPractice: () => void;
+  onPick: (id: string, run: () => void) => void;
+  onSend: (req: SendRequest) => void;
+}) {
+  if (!hasMaterial) {
+    return (
+      <div className="animate-enter py-4">
+        <Eyebrow>Exam study partner</Eyebrow>
+        <h3 className="mt-1 font-serif text-2xl">Master your own syllabus, fast</h3>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Drop your lecture slides, notes, or past exam papers on the right. Build active-recall cram sheets, mask your own highlights directly on the PDF, and work through tough concepts with a TA who follows your exact notation.
+        </p>
+      </div>
+    );
+  }
+
+  const starters: { id: string; title: string; sub: string; run: () => void }[] = [
+    {
+      id: "exam_hint",
+      title: "Give me a hint (no spoilers)",
+      sub: "Stuck on a past-paper problem or proof? Get only the first step or formula that unlocks it",
+      run: () => onSend({ action: "exam_hint" }),
+    },
+    {
+      id: "exam_model",
+      title: "Break down an exam-ready answer",
+      sub: "Key definitions, conditions, and step-by-step reasoning using your course notation",
+      run: () => onSend({ action: "exam_model" }),
+    },
+    {
+      id: "exam_quiz",
+      title: "Give me an oral check on this page",
+      sub: "One sharp open-ended TA question — answer in your own words, get direct critique",
+      run: () => onSend({ action: "exam_quiz" }),
+    },
+    {
+      id: "exam_traps",
+      title: "Spot pitfalls & edge cases here",
+      sub: "Subtle conditions, hidden assumptions, and mix-ups that quietly cost marks",
+      run: () => onSend({ action: "exam_traps" }),
+    },
+  ];
+
   return (
-    <div className="animate-enter py-4">
-      <Eyebrow>Exam prep</Eyebrow>
-      <h3 className="mt-1 font-serif text-2xl">Ask anything from your notes</h3>
-      <p className="mt-2 text-sm leading-relaxed text-muted">
-        Select text in your PDF to ask about it. Answers come from your own course material, with page references, and show how to write it in the exam.
-      </p>
-      <button onClick={onOpenPractice} className="mt-5 text-sm font-medium underline underline-offset-4 transition hover:opacity-70">
-        Or test yourself with practice questions →
-      </button>
+    <div className="animate-enter py-2">
+      <Eyebrow>Exam study partner</Eyebrow>
+      <h3 className="mt-1 font-serif text-2xl">Start revising</h3>
+      <ul className="mt-4 grid gap-2">
+        {starters.map((s, i) => (
+          <li key={s.id} className="animate-enter" style={{ animationDelay: `${60 + i * 50}ms` }}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onPick(s.id, s.run)}
+              className="group flex w-full items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-left transition duration-200 ease-fluid hover:border-ink hover:shadow-hard-sm disabled:pointer-events-none disabled:opacity-50"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">{s.title}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-muted">{s.sub}</span>
+              </span>
+              <span aria-hidden className="shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink">
+                →
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+        <span>Highlight key lines in the PDF, then press <span className="font-mono text-ink">m</span> for Recall Mask.</span>
+        <button type="button" onClick={onOpenPractice} className="whitespace-nowrap font-medium text-ink underline underline-offset-4 hover:opacity-70">
+          Open Cram Sheet →
+        </button>
+      </div>
     </div>
   );
 }

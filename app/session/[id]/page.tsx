@@ -7,7 +7,6 @@ import { Workspace } from "@/components/workspace/Workspace";
 import { getCurrentRole, requireUser } from "@/lib/dal";
 import { getKeyInfo } from "@/lib/groq-keys";
 import { isOwner } from "@/lib/plans";
-import type { Attempt } from "@/lib/exam";
 import type { PaperReview } from "@/lib/paper";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -107,7 +106,7 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
   const docIds = docRows.map((d) => d.id);
 
   const isExam = session.data.kind === "exam";
-  const [topics, signed, highlights, reviews, attempts] = await Promise.all([
+  const [topics, signed, highlights, reviews] = await Promise.all([
     plan.data
       ? supabase.from("plan_topics").select("*").eq("plan_id", plan.data.id).order("position")
       : Promise.resolve({ data: [] }),
@@ -122,9 +121,6 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
       : Promise.resolve({ data: [] }),
     // Study sessions can hold papers too.
     !isExam ? supabase.from("paper_reviews").select("*").eq("session_id", id) : Promise.resolve({ data: [] }),
-    isExam
-      ? supabase.from("exam_attempts").select("topic, score, created_at").eq("session_id", id).order("created_at", { ascending: false }).limit(500)
-      : Promise.resolve({ data: [] }),
   ]);
 
   const urls = new Map((signed.data ?? []).map((s) => [s.path, s.signedUrl]));
@@ -175,7 +171,6 @@ async function SessionWorkspace({ params, searchParams }: { params: Promise<{ id
         needsKey={!isOwner(role)}
         initialKey={keyInfo}
         initialReviews={(reviews.data ?? []) as PaperReview[]}
-        initialAttempts={(attempts.data ?? []) as Attempt[]}
       />
     </>
   );

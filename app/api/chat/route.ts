@@ -11,8 +11,8 @@ import { citeLabelsForTurn, displayUserTurn } from "@/lib/tutor/format";
 import { updateLearnerMemory } from "@/lib/tutor/memory";
 import type { PageRef } from "@/lib/tutor/context";
 import { buildPaperInstruction, buildPaperSystemPrompt } from "@/lib/tutor/paper-prompts";
-import { buildExamSystemPrompt } from "@/lib/tutor/exam-prompts";
-import { daysUntil, topicStats, type Attempt } from "@/lib/exam";
+import { buildExamInstruction, buildExamSystemPrompt } from "@/lib/tutor/exam-prompts";
+import { daysUntil } from "@/lib/exam";
 import { keepCited, retrievedKeys } from "@/lib/tutor/keep-cited";
 import { preferAnswerCitations } from "@/lib/tutor/page-role";
 import { PAPER_TOOLS, runPaperTool, type Source } from "@/lib/tutor/tools";
@@ -44,7 +44,20 @@ const Body = z.object({
 const HISTORY_TURNS = 8;
 
 // Text actions on a selected passage that send it to spaced review.
-const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify", "paper_intuition", "paper_math", "paper_critique"]);
+const ASKED_ACTIONS = new Set<string>([
+  "ask",
+  "summarize",
+  "context",
+  "simplify",
+  "paper_intuition",
+  "paper_math",
+  "paper_critique",
+  "exam_quiz",
+  "exam_model",
+  "exam_traps",
+  "exam_mnemonic",
+  "exam_hint",
+]);
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -158,19 +171,15 @@ export async function POST(request: Request) {
   const shownCurrent = current && (!scope || scope.includes(current.docId)) ? { label: current.label, page: current.page } : null;
   const citeLabels = citeLabelsForTurn(citeFiles?.map((f) => f.label) ?? [], current?.label);
 
-  const examTopics = isExam
-    ? topicStats(
-        ((await supabase.from("exam_attempts").select("topic, score, created_at").eq("session_id", sessionId).order("created_at", { ascending: false }).limit(300))
-          .data ?? []) as Attempt[],
-      )
-    : [];
+  const focusDocForExam = sel?.documentId ?? figure?.docId ?? documentId ?? materials[0]?.id ?? null;
+  const focusExamSheet = isExam && focusDocForExam ? state.examSheets.get(focusDocForExam) ?? null : null;
 
   const prompt = isExam
     ? buildExamSystemPrompt({
         sessionTitle: state.session.title,
         materials,
         daysLeft: daysUntil(state.session.exam_date, toISODate(new Date())),
-        topics: examTopics,
+        focusSheet: focusExamSheet,
         memory: state.memory,
         excerpts,
         figures,
@@ -208,8 +217,10 @@ export async function POST(request: Request) {
         citeFiles,
       });
   const system = prompt + saved;
+  const examAction = action.startsWith("exam_");
   const instruction =
     ((isPaper || paperAction) && buildPaperInstruction(action, paper, materials, sel, message)) ||
+    ((isExam || examAction) && buildExamInstruction(action, materials, sel, shownCurrent, message)) ||
     buildUserInstruction({ action, message, materials, selection: sel, topic, figure });
   const multi = materials.length > 1;
   const display = displayUserTurn({

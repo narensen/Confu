@@ -527,8 +527,9 @@ html { scroll-behavior: smooth; }
 [data-reader="night"] .pdf-scroll { background: #141413; }
 [data-reader="night"] .pdf-page { filter: invert(0.88) hue-rotate(180deg); box-shadow: none; }
 
-/* Margin notes stay their own colour in night mode (the page is inverted). */
-[data-reader="night"] .pdf-page .pdf-note { filter: invert(0.88) hue-rotate(180deg); }
+/* Margin notes and Recall Mask cards stay true to their palette in night mode (the page is inverted). */
+[data-reader="night"] .pdf-page .pdf-note,
+[data-reader="night"] .pdf-page .pdf-recall-mask { filter: invert(0.88) hue-rotate(180deg); }
 
 /* Cropped figures/equations inside X-Ray Peek and Sticky Pins adapt to Sepia & Night
    so hovering or pinning an equation in night mode never flashes glaring white. */

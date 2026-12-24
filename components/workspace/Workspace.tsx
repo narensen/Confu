@@ -13,8 +13,8 @@ import type { KeyInfo } from "@/lib/groq-keys";
 import { emptyReview, isPaperDoc, paperStatus, statusPatch, type PaperReview, type PaperXRay } from "@/lib/paper";
 import type { PaperIndex } from "@/lib/pdf/paper-index";
 import type { StickyPin } from "@/components/pdf/StickyPins";
-import { daysUntil, type Attempt } from "@/lib/exam";
-import { useExamPractice } from "@/components/exam/useExamPractice";
+import { daysUntil, type ExamSheet } from "@/lib/exam";
+import { QuickExamStart } from "@/components/exam/QuickExamStart";
 import { addPaperFromMeta, type PaperMeta } from "@/lib/pdf/add-paper";
 import { docForResource, FIND_PAPER_EVENT, isPaperResource } from "@/lib/find-paper";
 import { speechLoading, speechPlay, speechStop, speechSupported } from "@/lib/speech";
@@ -92,8 +92,6 @@ type Props = {
   initialKey: KeyInfo | null;
   // Paper sessions: reading status & scratchpad notes per paper.
   initialReviews: PaperReview[];
-  // Exam sessions: past practice answers.
-  initialAttempts: Attempt[];
 };
 
 export type SendRequest = {
@@ -151,7 +149,6 @@ export function Workspace({
   needsKey,
   initialKey,
   initialReviews,
-  initialAttempts,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const [docs, setDocs] = useState(initialDocs);
@@ -179,8 +176,14 @@ export function Workspace({
     index: PaperIndex;
     renderCrop: (page: number, rect: Rect) => Promise<string | null>;
   } | null>(null);
-  const [externalPin, setExternalPin] = useState<{ pin: StickyPin; n: number } | null>(null);
-  const practice = useExamPractice(session.id, initialAttempts);
+  const [stickyPins, setStickyPins] = useState<StickyPin[]>([]);
+  const addStickyPin = useCallback((pin: StickyPin) => {
+    setStickyPins((list) => [pin, ...list.filter((p) => p.id !== pin.id)].slice(0, 5));
+  }, []);
+  const removeStickyPin = useCallback((id: string) => {
+    setStickyPins((list) => list.filter((p) => p.id !== id));
+  }, []);
+  const clearStickyPins = useCallback(() => setStickyPins([]), []);
   const [examDate, setExamDate] = useState(session.examDate);
   const [citeMode, setCiteModeOn] = useState(session.citeMode === true);
   // null until the student picks files. Until then the open file is the only one cited.
@@ -244,10 +247,8 @@ export function Workspace({
       return next;
     });
   }, []);
-  // The tool that's out. In paper sessions the paper (or QuickPaperStart) leads immediately.
-  const [tool, setTool] = useState<ToolTab | null>(() =>
-    isExam ? (initialAttempts.length ? null : "practice") : isPaper ? null : initialPlan ? null : "plan",
-  );
+  // The tool that's out. In paper and exam sessions, the material / quick-start leads immediately.
+  const [tool, setTool] = useState<ToolTab | null>(() => (isExam || isPaper ? null : initialPlan ? null : "plan"));
   // The last tool out stays mounted (hidden) after it's put away, so a half-
   // written answer or a scrolled list is still there when it comes back.
   const [lastTool, setLastTool] = useState<ToolTab | null>(tool);
@@ -779,6 +780,26 @@ export function Workspace({
     [activeDoc, supabase],
   );
 
+  const saveMaskRegion = useCallback(
+    async (pageNumber: number, rect: Rect) => {
+      if (!activeDoc) return;
+      const { data, error } = await supabase
+        .from("highlights")
+        .insert({
+          document_id: activeDoc.id,
+          kind: "region",
+          page_number: pageNumber,
+          rects: [rect],
+          color: "yellow",
+          note: null,
+        })
+        .select("*")
+        .single();
+      if (!error && data) setHighlights((h) => [...h, data as Highlight]);
+    },
+    [activeDoc, supabase],
+  );
+
   const onRegion = useCallback(
     async (capture: RegionCapture, message?: string) => {
       if (locked) return revealGate();
@@ -960,23 +981,24 @@ export function Workspace({
     [docs, loadDoc, session.id, supabase],
   );
 
-  // Where a newly added PDF went: in paper sessions open the first new paper
-  // right away if nothing is open; otherwise keep it in Files.
+  // Where a newly added PDF went: in paper and exam sessions open newly added
+  // PDFs directly in tabs so lecture decks & past papers are ready immediately.
   const addedToFiles = useCallback(
     (added: SessionDoc[]) => {
       if (!added.length) return added;
-      if (isPaper) {
+      if (isPaper || isExam) {
+        const allIds = [...docIds.current, ...added.map((d) => d.id)];
+        for (const d of added) openTab(session.id, d.id, allIds);
         const first = added[0];
-        openTab(session.id, first.id, [...docIds.current, ...added.map((d) => d.id)]);
         setGoTo(null);
         setActiveDocId(first.id);
-        setPaperOpen(true);
+        if (isPaper) setPaperOpen(true);
         return added;
       }
       toast(`${added.length === 1 ? `“${added[0].title.slice(0, 60)}” is` : `${added.length} files are`} in Files. Open ${added.length === 1 ? "it" : "one"} there to read.`);
       return added;
     },
-    [isPaper, session.id],
+    [isExam, isPaper, session.id],
   );
 
   // Slides and Word files are turned into PDFs through Google first (ConvertFiles).
@@ -1304,9 +1326,12 @@ export function Workspace({
     [isExam, isPaper, paperIds, plan, selectDoc],
   );
 
-  // Cache freshly generated Paper X-Ray in local doc state immediately.
+  // Cache freshly generated Paper X-Ray / Exam Cram Sheet in local doc state immediately.
   const onXRaySaved = useCallback((docId: string, xray: PaperXRay) => {
     setDocs((list) => list.map((d) => (d.id === docId ? { ...d, meta: { ...d.meta, xray } } : d)));
+  }, []);
+  const onExamSheetSaved = useCallback((docId: string, exam_sheet: ExamSheet) => {
+    setDocs((list) => list.map((d) => (d.id === docId ? { ...d, meta: { ...d.meta, exam_sheet } } : d)));
   }, []);
 
   // The literature map and the paper tools (BibTeX, Zotero, related work, compare).
@@ -1799,10 +1824,17 @@ export function Workspace({
       onPaperOpen: setPaperOpen,
       paperIndex: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.index : null,
       renderCrop: activeDoc && paperIndexState?.docId === activeDoc.id ? paperIndexState.renderCrop : null,
-      onPinToViewer: (pin) => setExternalPin((prev) => ({ pin, n: (prev?.n ?? 0) + 1 })),
+      onPinToViewer: (pin) => addStickyPin({ ...pin, docId: activeDoc?.id, docLabel: activeDoc?.label }),
       onTool: (t) => (t === "bibtex" ? exportBibtex(paperDocs, session.title) : setPaperTool(t)),
     },
-    exam: { practice, examDate, onExamDate: saveExamDate },
+    exam: {
+      examDate,
+      onExamDate: saveExamDate,
+      activeDocId: activeDoc?.id ?? null,
+      onSelectDoc: selectDoc,
+      onExamSheetSaved,
+      onAddMaterial: () => setAddMaterialOpen(true),
+    },
     citeMode,
     onCiteMode: setCiteMode,
     citeFiles: multi
@@ -2003,6 +2035,7 @@ export function Workspace({
                 key={activeDoc.id}
                 url={activeDoc.url}
                 documentId={activeDoc.id}
+                docLabel={activeDoc.label}
                 initialPage={activeDoc.lastPage}
                 goTo={goTo}
                 highlights={docHighlights}
@@ -2010,13 +2043,20 @@ export function Workspace({
                 focusMode={focusMode}
                 isPaper={isPaper || paperIds.has(activeDoc.id)}
                 xray={activeDoc.meta.xray ?? null}
+                isExam={isExam}
+                examSheet={activeDoc.meta.exam_sheet ?? null}
                 paperStatus={paperStatus(reviews[activeDoc.id])}
                 onMarkRead={() => {
                   updateReview(activeDoc.id, statusPatch("read"));
                   toast(`Marked “${activeDoc.title.slice(0, 50)}” as read.`);
                 }}
                 onPaperIndex={(index, renderCrop) => setPaperIndexState({ docId: activeDoc.id, index, renderCrop })}
-                externalPin={externalPin}
+                stickyPins={stickyPins}
+                onAddStickyPin={addStickyPin}
+                onRemoveStickyPin={removeStickyPin}
+                onClearStickyPins={clearStickyPins}
+                onJumpDoc={(p, targetDocId) => jumpTo(p, targetDocId ?? activeDoc.id)}
+                onSaveMaskRegion={saveMaskRegion}
                 onAddPaper={async (paper) => {
                   await addPaperMetas([paper], false);
                   toast(`Added “${paper.title.slice(0, 60)}” to this session.`);
@@ -2058,6 +2098,14 @@ export function Workspace({
                   setMaterialStart(null);
                   setAddMaterialOpen(true);
                 }}
+              />
+            ) : isExam ? (
+              <QuickExamStart
+                busy={Boolean(uploadStatus)}
+                examDate={examDate}
+                onExamDate={saveExamDate}
+                onUploadFiles={(files) => void addPdfs(files)}
+                onAddMaterial={() => setAddMaterialOpen(true)}
               />
             ) : (
               <div className="animate-enter flex h-full flex-col items-center justify-center gap-2 bg-viewer px-6 text-center">

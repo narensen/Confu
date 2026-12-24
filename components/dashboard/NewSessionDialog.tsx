@@ -36,7 +36,7 @@ export const KINDS: { kind: SessionKind; name: string; body: string; example: st
   {
     kind: "exam",
     name: "Exam prep",
-    body: "Practise exam-style questions from your notes and find your weak topics.",
+    body: "Active-recall cram sheets, PDF highlight masking, pinned formula cards, and a TA tutor grounded in your exact notes.",
     example: "e.g. Operating Systems midterm",
     icon: <path d="M9 11l2 2 4-4M7 3h10l3 3v15H4V3h3Zm0 0v3h10V3" />,
   },

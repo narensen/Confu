@@ -6,12 +6,15 @@ export type StickyPin = {
   id: string;
   label: string;
   page: number;
+  docId?: string;
+  docLabel?: string;
   image: string;
   caption?: string;
 };
 
 // Floating reference dock anchored inside the PDF viewer: keep equations,
-// figures, or tables pinned on screen while reading proofs and experiments.
+// figures, or formula tables pinned on screen — even as you switch between
+// lecture notes and past papers in the same session.
 export function StickyPins({
   pins,
   busy,
@@ -22,7 +25,7 @@ export function StickyPins({
 }: {
   pins: StickyPin[];
   busy: boolean;
-  onJump: (page: number) => void;
+  onJump: (page: number, docId?: string) => void;
   onAsk: (pin: StickyPin) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
@@ -76,12 +79,14 @@ export function StickyPins({
               <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => onJump(p.page)}
-                  title={`Jump to p. ${p.page}`}
+                  onClick={() => onJump(p.page, p.docId)}
+                  title={`Jump to ${p.docLabel ? `${p.docLabel} ` : ""}p. ${p.page}`}
                   className="flex items-center gap-1.5 font-medium hover:underline"
                 >
                   <span className="rounded bg-ink px-1.5 py-px font-mono text-[11px] text-on-ink">{p.label}</span>
-                  <span className="font-mono text-muted">p. {p.page}</span>
+                  <span className="font-mono text-muted">
+                    {p.docLabel ? `${p.docLabel} ` : ""}p. {p.page}
+                  </span>
                 </button>
                 <span className="flex-1" />
                 <button

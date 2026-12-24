@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emptyReview, type PaperReview, type PaperXRay } from "@/lib/paper";
+import type { ExamSheet } from "@/lib/exam";
 import { docLabel, EMPTY_MEMORY, type LearnerMemory, type PlanTopic, type SessionKind, type StudyPlan, type TutorAction } from "@/lib/types";
 import { answerRank, pageKind } from "@/lib/tutor/page-role";
 import type { Excerpt, FigureNote, Material } from "@/lib/tutor/prompts";
@@ -33,7 +34,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     topics = (data ?? []) as PlanTopic[];
   }
 
-  const docRows = (docs.data ?? []) as { id: string; title: string; page_count: number; meta?: { xray?: PaperXRay | null } | null }[];
+  const docRows = (docs.data ?? []) as { id: string; title: string; page_count: number; meta?: { xray?: PaperXRay | null; exam_sheet?: ExamSheet | null } | null }[];
   const materials: Material[] = docRows.map((d, i) => ({
     id: d.id,
     label: docLabel(i),
@@ -41,8 +42,10 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     pageCount: d.page_count,
   }));
   const xrays = new Map<string, PaperXRay>();
+  const examSheets = new Map<string, ExamSheet>();
   for (const d of docRows) {
     if (d.meta?.xray?.tldr) xrays.set(d.id, d.meta.xray);
+    if (d.meta?.exam_sheet?.summary) examSheets.set(d.id, d.meta.exam_sheet);
   }
 
   const sessionRow = session.data as {
@@ -67,6 +70,7 @@ export async function loadTutorState(supabase: SupabaseClient, sessionId: string
     citeMode: sessionRow?.cite_mode === true,
     reviews,
     xrays,
+    examSheets,
     materials,
     plan: plan.data as StudyPlan | null,
     topics,

@@ -155,41 +155,30 @@ export function PlanMock() {
 
 export function ExamMock() {
   return (
-    <div aria-hidden className="space-y-2">
-      <div className="flex items-baseline justify-between">
-        <p className="font-serif text-sm">12 days to the exam</p>
-        <p className="font-mono text-[9px] text-muted">3 / 5</p>
+    <div aria-hidden className="space-y-1.5">
+      <div data-mock-item className="flex items-center justify-between rounded-md border border-ink/40 bg-panel px-2 py-1.5 font-mono text-[10px]">
+        <span>5 days to exam</span>
+        <Chip dark>Recall blur on</Chip>
       </div>
-      <p className="text-[11px] font-medium leading-snug">Which algorithm minimises average waiting time when burst times are known?</p>
+      <div data-mock-item className="rounded-md border border-ink bg-brand-faint px-2.5 py-2 text-[10px] leading-snug">
+        <div className="flex items-center justify-between font-mono text-[9px] text-muted uppercase">
+          <span>Formula · p. 14</span>
+          <span>Tap to reveal</span>
+        </div>
+        <p className="mt-1 font-medium">Banker&apos;s Algorithm safety condition</p>
+        <div className="mt-1.5 h-3 w-4/5 rounded bg-ink/85" />
+      </div>
       {[
-        ["First-come, first-served", "wrong"],
-        ["Shortest job first", "right"],
-        ["Round robin", ""],
-      ].map(([t, s]) => (
-        <div
-          key={t}
-          data-mock-item
-          className={`flex items-center gap-2 rounded-md border px-2 py-1.5 text-[10px] ${
-            s === "right" ? "border-ok bg-ok/5" : s === "wrong" ? "border-danger bg-danger/5" : "border-line opacity-60"
-          }`}
-        >
-          <span
-            className={`flex size-4 items-center justify-center rounded-full border text-[8px] ${
-              s === "right" ? "border-ok bg-ok text-on-ink" : s === "wrong" ? "border-danger bg-danger text-on-ink" : "border-ink/40"
-            }`}
-          >
-            {s === "right" ? "✓" : s === "wrong" ? "✕" : ""}
-          </span>
-          {t}
+        ["Core", "Deadlock 4 necessary conditions", "Got it"],
+        ["Core", "Virtual memory page replacement", "Shaky"],
+        ["Trap", "Starvation vs deadlock mix-up", "p. 22"],
+      ].map(([tag, title, status]) => (
+        <div key={title} data-mock-item className="flex items-center gap-2 rounded-md border border-line bg-panel px-2 py-1.5">
+          <Chip dark={tag === "Core"}>{tag}</Chip>
+          <p className="min-w-0 flex-1 truncate text-[10px] font-medium">{title}</p>
+          <span className="shrink-0 font-mono text-[9px] text-muted">{status}</span>
         </div>
       ))}
-      <div className="flex items-center gap-2 pt-1 text-[9px]">
-        <span className="rounded-full border border-danger/50 px-1.5 text-danger">Weak</span>
-        <span className="text-muted">Deadlocks</span>
-        <span className="h-1 flex-1 rounded-full bg-line">
-          <span className="block h-full w-1/4 rounded-full bg-danger" />
-        </span>
-      </div>
     </div>
   );
 }

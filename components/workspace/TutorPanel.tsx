@@ -2,9 +2,8 @@
 
 import { PaperPanel, type PaperTool } from "@/components/paper/PaperPanel";
 import type { StickyPin } from "@/components/pdf/StickyPins";
-import { ExamProgress } from "@/components/exam/ExamProgress";
-import { PracticePanel } from "@/components/exam/PracticePanel";
-import type { ExamPractice } from "@/components/exam/useExamPractice";
+import { ExamPanel } from "@/components/exam/ExamPanel";
+import type { ExamSheet } from "@/lib/exam";
 import { paperStatus, type PaperReview, type PaperXRay } from "@/lib/paper";
 import type { PaperMeta } from "@/lib/pdf/add-paper";
 import type { PaperIndex } from "@/lib/pdf/paper-index";
@@ -28,7 +27,14 @@ export type ToolTab = Exclude<Tab, "chat">;
 // and whether it's waiting on the student (a dot).
 export type Section = { id: ToolTab; label: string; hint: string; badge?: string; dot?: boolean; shortcut?: string };
 
-export type ExamProps = { practice: ExamPractice; examDate: string | null; onExamDate: (date: string | null) => void };
+export type ExamProps = {
+  examDate: string | null;
+  onExamDate: (date: string | null) => void;
+  activeDocId: string | null;
+  onSelectDoc: (docId: string) => void;
+  onExamSheetSaved: (docId: string, sheet: ExamSheet) => void;
+  onAddMaterial: () => void;
+};
 
 export type PaperProps = {
   reviews: Record<string, PaperReview>;
@@ -113,7 +119,6 @@ export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "top
     dot: waiting > 0,
     shortcut: "F",
   };
-  const answered = p.exam.practice.attempts.length;
   const marked = p.highlights.length + p.saved.length;
   const highlightsSection: Section = {
     id: "highlights",
@@ -123,14 +128,20 @@ export function toolSections(p: Pick<PanelProps, "kind" | "docs" | "plan" | "top
     shortcut: "H",
   };
 
-  if (p.kind === "exam")
+  if (p.kind === "exam") {
+    const sheetsReady = p.docs.filter((d) => Boolean(d.meta.exam_sheet?.summary)).length;
     return [
-      { id: "practice", label: "Practice", hint: "Exam-style questions from your notes", shortcut: "P" },
-      { id: "memory", label: "Progress", hint: "Your accuracy and weak topics", badge: answered ? String(answered) : undefined },
-      // Exam prep keeps it simple; Highlights appears once an answer is saved.
-      ...(p.saved.length ? [highlightsSection] : []),
+      {
+        id: "practice",
+        label: "Cram",
+        hint: "High-yield cram sheet, KaTeX formulas, recall blur & checklist",
+        badge: sheetsReady ? `${sheetsReady}/${p.docs.length}` : undefined,
+        shortcut: "P",
+      },
+      highlightsSection,
       files,
     ];
+  }
 
   return [
     p.kind === "paper"
@@ -198,13 +209,18 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
           />
         )}
         {view === "practice" && (
-          <PracticePanel
-            practice={props.exam.practice}
+          <ExamPanel
+            sessionId={props.sessionId}
             docs={props.docs}
+            activeDocId={props.exam.activeDocId}
             examDate={props.exam.examDate}
             onExamDate={props.exam.onExamDate}
+            onExamSheetSaved={props.exam.onExamSheetSaved}
+            onSelectDoc={props.exam.onSelectDoc}
             onJump={props.onJump}
-            onAsk={(message) => props.onSend({ action: "chat", message })}
+            onSend={props.onSend}
+            onAddMaterial={props.exam.onAddMaterial}
+            busy={Boolean(props.busy)}
           />
         )}
         {view === "papers" && (
@@ -289,20 +305,7 @@ export function TutorPanel({ view, ...props }: PanelProps & { view: Tab }) {
             onSend={props.onSend}
           />
         )}
-        {view === "memory" &&
-          (props.kind === "exam" ? (
-            <ExamProgress
-              practice={props.exam.practice}
-              examDate={props.exam.examDate}
-              memorySummary={props.memory.summary}
-              onPractiseWeak={(weak) => {
-                onView("practice");
-                void props.exam.practice.start({ topics: weak });
-              }}
-            />
-          ) : (
-            <MemoryPanel memory={props.memory} plan={plan} topics={topics} />
-          ))}
+        {view === "memory" && <MemoryPanel memory={props.memory} plan={plan} topics={topics} />}
       </div>
     </CiteResolver>
   );

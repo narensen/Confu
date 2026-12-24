@@ -19,6 +19,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   figure: "Figure reading",
   quiz: "Practice questions",
   grade: "Answer marking",
+  sheet: "Exam cram sheet",
   xray: "Paper X-Ray",
   triage: "Paper triage",
   pass1: "First-pass drafts",

@@ -35,6 +35,7 @@ export type SessionDoc = {
 };
 
 import type { PaperXRay } from "@/lib/paper";
+import type { ExamSheet } from "@/lib/exam";
 
 export type PaperDocMeta = {
   authors?: string[];
@@ -47,6 +48,8 @@ export type PaperDocMeta = {
   paper_check?: string;
   // Cached Paper X-Ray brief (TL;DR, reading map, notation glossary, peer-review questions).
   xray?: PaperXRay | null;
+  // Cached Exam Cram Sheet (high-yield topics, formulas/definitions, classic examiner traps).
+  exam_sheet?: ExamSheet | null;
 };
 
 export function docLabel(index: number) {
@@ -147,7 +150,13 @@ export type TutorAction =
   | "paper_math"
   | "paper_critique"
   | "paper_feynman"
-  | "paper_followups";
+  | "paper_followups"
+  // Exam prep actions
+  | "exam_quiz"
+  | "exam_model"
+  | "exam_traps"
+  | "exam_mnemonic"
+  | "exam_hint";
 
 export const TUTOR_ACTIONS = [
   "chat",
@@ -164,6 +173,11 @@ export const TUTOR_ACTIONS = [
   "paper_critique",
   "paper_feynman",
   "paper_followups",
+  "exam_quiz",
+  "exam_model",
+  "exam_traps",
+  "exam_mnemonic",
+  "exam_hint",
 ] as const satisfies readonly TutorAction[];
 
 export type SessionKind = "study" | "paper" | "exam";

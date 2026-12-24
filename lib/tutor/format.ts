@@ -15,6 +15,11 @@ export const ACTION_LABELS: Record<string, string> = {
   paper_critique: "Reviewer #2",
   paper_feynman: "Explain back",
   paper_followups: "Follow-up papers",
+  exam_quiz: "Oral check",
+  exam_model: "Exam answer",
+  exam_traps: "Pitfalls",
+  exam_mnemonic: "Memory hook",
+  exam_hint: "Hint",
   // Legacy stored messages stay readable.
   pass1_check: "Paper overview",
   pass2_figures: "Figures walkthrough",
@@ -49,7 +54,7 @@ export function displayUserTurn(input: {
   const label = ACTION_LABELS[action] ?? "Paper";
   if (message?.trim()) {
     parts.push(action === "chat" || action === "ask" || action === "figure" ? message.trim() : `**${label}:** ${message.trim()}`);
-  } else if (action.startsWith("paper_") || action === "quiz" || action === "teach" || action === "diagram") {
+  } else if (action.startsWith("paper_") || action.startsWith("exam_") || action === "quiz" || action === "teach" || action === "diagram") {
     parts.push(`**${label}**${topicTitle ? ` — ${topicTitle}` : ""}`);
   } else if (action !== "chat") {
     parts.push(`**${label}**`);

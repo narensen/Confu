@@ -18,6 +18,7 @@ import { ReadAloudBar, useReadAloud } from "./ReadAloud";
 import { ReadingMap } from "./ReadingMap";
 import { StickyPins, type StickyPin } from "./StickyPins";
 import { OnceTip } from "@/components/onboarding/Tips";
+import type { ExamSheet } from "@/lib/exam";
 import type { PaperStatus, PaperXRay } from "@/lib/paper";
 import { placePopover } from "@/lib/popover-place";
 import { createClient } from "@/lib/supabase/client";
@@ -115,10 +116,20 @@ type Props = {
   // Paper X-Ray: live inline ref/equation/figure peeks, sticky pins, and research selection actions.
   isPaper?: boolean;
   xray?: PaperXRay | null;
+  // Exam prep: exam-native selection lenses, cram-sheet jump palette, and zero-AI PDF Recall Mask.
+  isExam?: boolean;
+  examSheet?: ExamSheet | null;
+  docLabel?: string;
   paperStatus?: PaperStatus;
   onMarkRead?: () => void;
   onPaperIndex?: (index: PaperIndex, renderCrop: (page: number, rect: Rect) => Promise<string | null>) => void;
-  externalPin?: { pin: StickyPin; n: number } | null;
+  // Session-wide sticky pins: survive switching tabs (e.g. pin formula table from Lecture 3 while solving Past Exam 2024).
+  stickyPins?: StickyPin[];
+  onAddStickyPin?: (pin: StickyPin) => void;
+  onRemoveStickyPin?: (id: string) => void;
+  onClearStickyPins?: () => void;
+  onJumpDoc?: (page: number, docId?: string) => void;
+  onSaveMaskRegion?: (page: number, rect: Rect) => void;
   onAddPaper?: (paper: PaperMeta) => Promise<void>;
   onAskPaperPrompt?: (message: string, action?: TutorAction, page?: number) => void;
   onTextAction: (action: TutorAction, selection: TextSelection, message?: string) => void;
@@ -241,7 +252,33 @@ function cropCanvas(pageEl: HTMLElement, rect: Rect): string | null {
 }
 
 export default function PdfViewer(props: Props) {
-  const { url, documentId, initialPage, goTo, highlights, busy, focusMode, onToggleFocus, onPageChange, isPaper = false, xray = null, paperStatus, onMarkRead, onPaperIndex, externalPin, onAddPaper, onAskPaperPrompt } = props;
+  const {
+    url,
+    documentId,
+    docLabel,
+    initialPage,
+    goTo,
+    highlights,
+    busy,
+    focusMode,
+    onToggleFocus,
+    onPageChange,
+    isPaper = false,
+    xray = null,
+    isExam = false,
+    examSheet = null,
+    paperStatus,
+    onMarkRead,
+    onPaperIndex,
+    stickyPins: externalPins,
+    onAddStickyPin,
+    onRemoveStickyPin,
+    onClearStickyPins,
+    onJumpDoc,
+    onSaveMaskRegion,
+    onAddPaper,
+    onAskPaperPrompt,
+  } = props;
   const source = usePdfSource(url);
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -267,9 +304,16 @@ export default function PdfViewer(props: Props) {
   const [xrayAnchor, setXrayAnchor] = useState<XRayAnchor | null>(null);
   const xrayOpenTimer = useRef<number | null>(null);
   const xrayCloseTimer = useRef<number | null>(null);
-  const [stickyPins, setStickyPins] = useState<StickyPin[]>([]);
+  const [localPins, setLocalPins] = useState<StickyPin[]>([]);
+  const stickyPins = externalPins ?? localPins;
   const [jumpBackStack, setJumpBackStack] = useState<number[]>([]);
   const [jumpPaletteOpen, setJumpPaletteOpen] = useState(false);
+  // Zero-AI PDF Recall Mask: turns your own highlights into opaque hover/tap-to-reveal occlusion cards,
+  // plus drawMaskMode lets you drag instant blackout boxes over past-paper solutions or diagram labels.
+  const [recallMask, setRecallMask] = useState(false);
+  const [drawMaskMode, setDrawMaskMode] = useState(false);
+  const [unmaskedIds, setUnmaskedIds] = useState<Set<string>>(() => new Set());
+  const [peekMaskId, setPeekMaskId] = useState<string | null>(null);
   const [colFocus, setColFocus] = useState<"full" | "left" | "right">("full");
   const [cleanSize, setCleanSize] = useState(19);
   const onPaperIndexRef = useRef(onPaperIndex);
@@ -286,16 +330,29 @@ export default function PdfViewer(props: Props) {
     [],
   );
 
-  const addStickyPin = useCallback((pin: StickyPin) => {
-    setStickyPins((list) => [pin, ...list.filter((p) => p.id !== pin.id)].slice(0, 4));
-  }, []);
-
-  // Accept pins triggered from the PaperPanel (Elements tab).
-  const [appliedPinN, setAppliedPinN] = useState(0);
-  if (externalPin && externalPin.n !== appliedPinN) {
-    setAppliedPinN(externalPin.n);
-    setStickyPins((list) => [externalPin.pin, ...list.filter((p) => p.id !== externalPin.pin.id)].slice(0, 4));
-  }
+  const addStickyPin = useCallback(
+    (pin: StickyPin) => {
+      const enriched: StickyPin = {
+        ...pin,
+        docId: pin.docId ?? documentId,
+        docLabel: pin.docLabel ?? docLabel,
+      };
+      if (onAddStickyPin) onAddStickyPin(enriched);
+      else setLocalPins((list) => [enriched, ...list.filter((p) => p.id !== enriched.id)].slice(0, 5));
+    },
+    [docLabel, documentId, onAddStickyPin],
+  );
+  const removeStickyPin = useCallback(
+    (id: string) => {
+      if (onRemoveStickyPin) onRemoveStickyPin(id);
+      else setLocalPins((list) => list.filter((p) => p.id !== id));
+    },
+    [onRemoveStickyPin],
+  );
+  const clearStickyPins = useCallback(() => {
+    if (onClearStickyPins) onClearStickyPins();
+    else setLocalPins([]);
+  }, [onClearStickyPins]);
   const pinnedIds = useMemo(() => new Set(stickyPins.map((p) => p.id)), [stickyPins]);
   const renderCrop = useCallback(
     (p: number, rect: Rect) => (pdfRef.current ? renderPdfCrop(pdfRef.current as unknown as PdfDocProxy, p, rect) : Promise.resolve(null)),
@@ -677,6 +734,7 @@ export default function PdfViewer(props: Props) {
         setJumpPaletteOpen(false);
         setDraft(null);
         setRegionMode(false);
+        setDrawMaskMode(false);
         setPanel(null);
         return;
       }
@@ -691,8 +749,20 @@ export default function PdfViewer(props: Props) {
       }
       if (e.key === "c") {
         e.preventDefault();
+        setDrawMaskMode(false);
         setRegionMode((v) => !v);
         setPopover(null);
+        return;
+      }
+      if (e.key === "m" && (isExam || highlights.length > 0)) {
+        e.preventDefault();
+        setRecallMask((v) => {
+          const next = !v;
+          if (!next) setDrawMaskMode(false);
+          else if (highlights.length === 0 && onSaveMaskRegion) setDrawMaskMode(true);
+          return next;
+        });
+        setUnmaskedIds(new Set());
         return;
       }
       if (e.key === "j" || e.key === "k") {
@@ -708,7 +778,7 @@ export default function PdfViewer(props: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPage, jumpBack, largeText, openSearch]);
+  }, [goPage, highlights.length, isExam, jumpBack, largeText, onSaveMaskRegion, openSearch]);
 
   // Search: the stored page text when we have it (fast, includes OCR'd
   // pages), otherwise the PDF's own text layer, page by page.
@@ -1013,11 +1083,12 @@ export default function PdfViewer(props: Props) {
           <button
             type="button"
             onClick={() => {
+              setDrawMaskMode(false);
               setRegionMode((v) => !v);
               closePopover();
             }}
             aria-pressed={regionMode}
-            title="Drag over a figure, table or equation to have it read by a vision model (Esc to cancel)"
+            title="Drag over a figure, table or equation to explain, get a hint, or pin (c)"
             className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition duration-200 ease-fluid ${
               regionMode ? "border-ink bg-ink text-on-ink" : "border-ink hover:-translate-y-px hover:shadow-hard-sm"
             }`}
@@ -1028,6 +1099,37 @@ export default function PdfViewer(props: Props) {
             </svg>
             <span className="hidden @md:inline">{regionMode ? "Drag to capture…" : "Capture"}</span>
           </button>
+          {(isExam || highlights.length > 0) && numPages > 0 && !largeText && (
+            <button
+              type="button"
+              aria-pressed={recallMask}
+              onClick={() => {
+                const next = !recallMask;
+                setRecallMask(next);
+                setUnmaskedIds(new Set());
+                if (!next) setDrawMaskMode(false);
+                else if (highlights.length === 0 && onSaveMaskRegion) {
+                  setRegionMode(false);
+                  setDrawMaskMode(true);
+                }
+                track("reader.recall_mask", { on: next });
+              }}
+              title={
+                recallMask
+                  ? "Exit Recall Mask (m)"
+                  : "Hide highlights & draw zero-AI occlusion boxes over solutions or diagram labels to self-test right on the PDF (m)"
+              }
+              className={`flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition duration-200 ease-fluid ${
+                recallMask ? "border-ink bg-brand text-ink shadow-hard-sm" : "border-ink/30 bg-panel text-ink hover:border-ink"
+              }`}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                {recallMask ? <path d="M3 3l18 18" /> : <circle cx="12" cy="12" r="3" />}
+              </svg>
+              <span className="hidden @lg:inline">{recallMask ? "Mask on" : "Mask"}</span>
+            </button>
+          )}
           <span className="hidden items-center gap-0.5 @3xl:flex">
             <ToolButton
               label={readAloud.state === "idle" ? "Read aloud from this page" : "Stop reading aloud"}
@@ -1135,7 +1237,9 @@ export default function PdfViewer(props: Props) {
         <OnceTip id="pdf" className="border-b border-ink/20">
           {isPaper
             ? "Hover citations, figures, or equations to peek & pin them. Press g to jump anywhere, or select any passage to dissect it."
-            : "Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in clean reflow text."}
+            : isExam
+              ? "Highlight key formulas or past-paper solutions, then press m (Mask) to test yourself right on the page. Press g to jump to topics & formulas."
+              : "Select any sentence to ask about it. On a phone the menu sits at the bottom, and Aa shows this page in clean reflow text."}
         </OnceTip>
       )}
 
@@ -1337,7 +1441,7 @@ export default function PdfViewer(props: Props) {
                   ref={(el) => {
                     slotRefs.current[i] = el;
                   }}
-                  className={`pdf-page relative shrink-0 border border-ink bg-[#ffffff] shadow-[4px_4px_0_0_rgba(13,13,12,0.12)] ${regionMode ? "region-mode" : ""}`}
+                  className={`pdf-page relative shrink-0 border border-ink bg-[#ffffff] shadow-[4px_4px_0_0_rgba(13,13,12,0.12)] ${regionMode || drawMaskMode ? "region-mode" : ""}`}
                   style={{ width: pageWidth, height }}
                 >
                   {isNear(n) && (
@@ -1357,23 +1461,77 @@ export default function PdfViewer(props: Props) {
                     />
                   )}
 
-                  {/* Saved highlights */}
-                  <div className="pointer-events-none absolute inset-0 z-[3]">
-                    {pageHighlights.flatMap((h) =>
-                      h.rects.map((r, j) => (
-                        <div
-                          key={`${h.id}-${j}`}
-                          className={h.kind === "region" ? "absolute rounded-sm border-[1.5px] border-dashed border-ink/70" : "absolute mix-blend-multiply"}
-                          style={{
-                            left: `${r.x * 100}%`,
-                            top: `${r.y * 100}%`,
-                            width: `${r.w * 100}%`,
-                            height: `${r.h * 100}%`,
-                            background: h.kind === "region" ? "var(--hl-region)" : HIGHLIGHT_COLORS[colorOf(h.color)].fill,
-                          }}
-                        />
-                      )),
-                    )}
+                  {/* Saved highlights (or interactive Recall Mask occlusion cards when Mask is on) */}
+                  <div className={`pointer-events-none absolute inset-0 ${recallMask ? "z-[5]" : "z-[3]"}`}>
+                    {pageHighlights.flatMap((h) => {
+                      const revealed = unmaskedIds.has(h.id);
+                      const peeking = peekMaskId === h.id;
+                      const isDrawnMask = h.kind === "region" && !h.selected_text && !h.vlm_description && !h.note;
+                      return h.rects.map((r, j) =>
+                        recallMask ? (
+                          <button
+                            key={`${h.id}-${j}`}
+                            type="button"
+                            aria-label={revealed ? "Hide occluded highlight again" : "Reveal hidden highlight"}
+                            title={
+                              revealed
+                                ? isDrawnMask
+                                  ? "Click to mask again · right-click to delete box"
+                                  : "Click to mask again"
+                                : isDrawnMask
+                                  ? "Hover to peek · click to reveal · right-click to delete box"
+                                  : "Hover to peek · click to reveal"
+                            }
+                            onMouseEnter={() => setPeekMaskId(h.id)}
+                            onMouseLeave={() => setPeekMaskId((cur) => (cur === h.id ? null : cur))}
+                            onContextMenu={
+                              isDrawnMask && props.onDeleteHighlight
+                                ? (e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    props.onDeleteHighlight?.(h);
+                                  }
+                                : undefined
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setUnmaskedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(h.id)) next.delete(h.id);
+                                else next.add(h.id);
+                                return next;
+                              });
+                            }}
+                            className={`pdf-recall-mask pointer-events-auto absolute cursor-pointer rounded-[3px] transition-opacity duration-150 ${
+                              revealed
+                                ? "border border-dashed border-ink/45 mix-blend-multiply"
+                                : "border border-[#facc15]/60 bg-[#141413] shadow-[0_1px_2px_rgba(0,0,0,0.22)]"
+                            }`}
+                            style={{
+                              left: `${r.x * 100}%`,
+                              top: `${r.y * 100}%`,
+                              width: `${r.w * 100}%`,
+                              height: `${r.h * 100}%`,
+                              ...(revealed
+                                ? { background: h.kind === "region" ? "var(--hl-region)" : HIGHLIGHT_COLORS[colorOf(h.color)].fill }
+                                : { opacity: peeking ? 0.14 : 0.96 }),
+                            }}
+                          />
+                        ) : (
+                          <div
+                            key={`${h.id}-${j}`}
+                            className={h.kind === "region" ? "absolute rounded-sm border-[1.5px] border-dashed border-ink/70" : "absolute mix-blend-multiply"}
+                            style={{
+                              left: `${r.x * 100}%`,
+                              top: `${r.y * 100}%`,
+                              width: `${r.w * 100}%`,
+                              height: `${r.h * 100}%`,
+                              background: h.kind === "region" ? "var(--hl-region)" : HIGHLIGHT_COLORS[colorOf(h.color)].fill,
+                            }}
+                          />
+                        ),
+                      );
+                    })}
                     {pageDraft && (
                       <div
                         className="absolute border-[1.5px] border-ink bg-ink/5 shadow-[0_0_0_9999px_rgba(13,13,12,0.18)]"
@@ -1394,10 +1552,10 @@ export default function PdfViewer(props: Props) {
                       <NoteMarker key={`note-${h.id}`} h={h} onUpdate={props.onUpdateHighlight} onDelete={props.onDeleteHighlight} />
                     ))}
 
-                  {/* Region capture surface */}
-                  {regionMode && (
+                  {/* Region capture OR zero-AI occlusion mask drawing surface */}
+                  {(regionMode || drawMaskMode) && (
                     <div
-                      className="absolute inset-0 z-[4] cursor-crosshair touch-none"
+                      className="absolute inset-0 z-[6] cursor-crosshair touch-none"
                       onPointerDown={(e) => {
                         const slot = e.currentTarget.parentElement!;
                         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1410,11 +1568,18 @@ export default function PdfViewer(props: Props) {
                         const p = pointFor(e, e.currentTarget.parentElement!);
                         setDraft({ ...draft, x1: p.x, y1: p.y });
                       }}
-                      onPointerUp={(e) => {
+                      onPointerUp={() => {
                         if (!draft || draft.page !== n) return;
-                        const slot = e.currentTarget.parentElement!;
                         const rect = normalise(draft);
                         if (rect.w < 0.02 || rect.h < 0.015) return setDraft(null);
+                        if (drawMaskMode && onSaveMaskRegion) {
+                          setDraft(null);
+                          onSaveMaskRegion(n, rect);
+                          track("reader.draw_mask");
+                          return;
+                        }
+                        const slot = slotRefs.current[n - 1];
+                        if (!slot) return setDraft(null);
                         const image = cropCanvas(slot, rect);
                         if (!image) return setDraft(null);
                         const box = slot.getBoundingClientRect();
@@ -1445,6 +1610,54 @@ export default function PdfViewer(props: Props) {
             onJump={(p) => goPage(p, true, true)}
           />
         )}
+        {recallMask && !largeText && (
+          <div className="animate-pop absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-2 rounded-full border border-ink bg-panel px-3 py-1.5 text-xs shadow-hard-sm">
+            <span className="size-2 rounded-full bg-brand" />
+            <span className="font-medium">{drawMaskMode ? "Drag over answers to mask…" : "Recall mask"}</span>
+            {highlights.length > 0 && (
+              <span className="font-mono text-[11px] tabular-nums text-muted">
+                {unmaskedIds.size}/{highlights.length}
+              </span>
+            )}
+            {onSaveMaskRegion && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRegionMode(false);
+                  setDrawMaskMode((v) => !v);
+                }}
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
+                  drawMaskMode ? "border-ink bg-ink text-on-ink" : "border-ink/30 bg-paper hover:border-ink"
+                }`}
+              >
+                {drawMaskMode ? "Done drawing" : "+ Draw box"}
+              </button>
+            )}
+            {highlights.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setUnmaskedIds(unmaskedIds.size === highlights.length ? new Set() : new Set(highlights.map((h) => h.id)))
+                }
+                className="text-muted underline-offset-2 hover:text-ink hover:underline"
+              >
+                {unmaskedIds.size === highlights.length ? "Hide all" : "Reveal all"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setRecallMask(false);
+                setDrawMaskMode(false);
+                setUnmaskedIds(new Set());
+              }}
+              aria-label="Exit Recall Mask"
+              className="rounded px-1 text-muted hover:text-ink"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {isPaper && onMarkRead && paperStatus !== "read" && numPages >= 2 && current >= numPages - 1 && (
           <button
             type="button"
@@ -1458,7 +1671,13 @@ export default function PdfViewer(props: Props) {
         <StickyPins
           pins={stickyPins}
           busy={busy}
-          onJump={(p) => goPage(p, true, true)}
+          onJump={(p, targetDocId) => {
+            if (targetDocId && targetDocId !== documentId && onJumpDoc) {
+              onJumpDoc(p, targetDocId);
+            } else {
+              goPage(p, true, true);
+            }
+          }}
           onAsk={(pin) => {
             if (pin.image) {
               props.onRegion(
@@ -1467,14 +1686,15 @@ export default function PdfViewer(props: Props) {
               );
             }
           }}
-          onRemove={(id) => setStickyPins((list) => list.filter((p) => p.id !== id))}
-          onClear={() => setStickyPins([])}
+          onRemove={removeStickyPin}
+          onClear={clearStickyPins}
         />
         {jumpPaletteOpen && (
           <PaperJumpPalette
             outline={effectiveOutline}
             paperIndex={paperIndex}
             xray={xray}
+            examSheet={examSheet}
             highlights={highlights}
             currentPage={current}
             renderCrop={renderCrop}
@@ -1545,7 +1765,7 @@ export default function PdfViewer(props: Props) {
             askText === null && noteText === null ? (
               <div className="flex flex-wrap items-center gap-0.5">
                 <PopButton primary disabled={busy} onClick={() => setAskText("")}>
-                  {isPaper ? "Ask" : "Ask a doubt"}
+                  {isPaper || isExam ? "Ask" : "Ask a doubt"}
                 </PopButton>
                 {isPaper ? (
                   <>
@@ -1560,6 +1780,24 @@ export default function PdfViewer(props: Props) {
                     </PopButton>
                     <PopButton disabled={busy} onClick={() => runText("context")}>
                       Context
+                    </PopButton>
+                  </>
+                ) : isExam ? (
+                  <>
+                    <PopButton disabled={busy} onClick={() => runText("exam_hint")} title="Just the next nudge or setup step — no spoilers">
+                      Hint
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("exam_model")} title="Exam-ready structure, definitions & steps using your course notation">
+                      Exam answer
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("exam_quiz")} title="One sharp oral check question on this passage">
+                      Oral check
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("exam_traps")} title="Edge cases, hidden conditions & common pitfalls here">
+                      Pitfalls
+                    </PopButton>
+                    <PopButton disabled={busy} onClick={() => runText("exam_mnemonic")} title="Quick memory hook so you don't blank in the exam">
+                      Memory hook
                     </PopButton>
                   </>
                 ) : (
@@ -1639,8 +1877,8 @@ export default function PdfViewer(props: Props) {
               {/* Height is reserved up front so the type field is in the first measure, before the preview decodes. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- local data URL preview */}
               <img src={popover.capture.image} alt="Captured region" className="h-28 w-full rounded-md border border-line bg-paper object-contain" />
-              <div className="sticky bottom-0 flex items-center gap-1.5 bg-panel pt-2">
-                <div className="min-w-0 flex-1">
+              <div className="sticky bottom-0 flex flex-wrap items-center gap-1.5 bg-panel pt-2">
+                <div className="min-w-44 flex-1">
                   <AskInput
                     placeholder="Ask about this region (optional)…"
                     value={askText ?? ""}
@@ -1650,9 +1888,41 @@ export default function PdfViewer(props: Props) {
                     submitLabel="Explain"
                   />
                 </div>
+                {isExam && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title="Give ONLY a hint / first step for this captured problem — no full solution"
+                    onClick={() =>
+                      runRegion(
+                        "Give me ONLY ONE small hint or the first setup step for this problem/region — DO NOT give the full solution or final answer. Point me at the formula or idea in my notes that unlocks it.",
+                      )
+                    }
+                    className="h-8 shrink-0 rounded-md border border-ink/30 bg-panel px-2.5 text-xs font-medium transition hover:border-ink hover:bg-paper disabled:opacity-40"
+                  >
+                    Hint
+                  </button>
+                )}
+                {onSaveMaskRegion && (
+                  <button
+                    type="button"
+                    title="Save as a zero-AI Recall Mask blackout box over this answer or diagram"
+                    onClick={() => {
+                      const cap = popover.capture;
+                      onSaveMaskRegion(cap.page, cap.rect);
+                      setRecallMask(true);
+                      setRegionMode(false);
+                      closePopover();
+                      track("reader.draw_mask");
+                    }}
+                    className="h-8 shrink-0 rounded-md border border-ink/30 bg-panel px-2.5 text-xs font-medium transition hover:border-ink hover:bg-paper"
+                  >
+                    Mask
+                  </button>
+                )}
                 <button
                   type="button"
-                  title="Keep this figure or equation floating while you scroll"
+                  title="Keep this figure or formula table floating — even across tabs"
                   onClick={() => {
                     const cap = popover.capture;
                     addStickyPin({

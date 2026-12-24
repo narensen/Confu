@@ -2,6 +2,7 @@
 
 import katex from "katex";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ExamSheet } from "@/lib/exam";
 import type { PaperXRay } from "@/lib/paper";
 import type { PaperIndex } from "@/lib/pdf/paper-index";
 import type { Highlight, OutlineItem, Rect } from "@/lib/types";
@@ -9,7 +10,7 @@ import type { StickyPin } from "./StickyPins";
 
 type JumpItem = {
   id: string;
-  kind: "section" | "figure" | "table" | "equation" | "callout" | "notation" | "ref" | "highlight";
+  kind: "section" | "figure" | "table" | "equation" | "callout" | "notation" | "exam" | "ref" | "highlight";
   badge: string;
   title: string;
   sub?: string;
@@ -21,13 +22,14 @@ type JumpItem = {
 
 const KIND_ORDER: Record<JumpItem["kind"], number> = {
   section: 0,
-  figure: 1,
-  table: 2,
-  equation: 3,
-  callout: 4,
-  notation: 5,
-  highlight: 6,
-  ref: 7,
+  exam: 1,
+  figure: 2,
+  table: 3,
+  equation: 4,
+  callout: 5,
+  notation: 6,
+  highlight: 7,
+  ref: 8,
 };
 
 function renderLatex(sym: string): string {
@@ -46,6 +48,7 @@ export function PaperJumpPalette({
   outline,
   paperIndex,
   xray,
+  examSheet,
   highlights,
   currentPage,
   renderCrop,
@@ -56,6 +59,7 @@ export function PaperJumpPalette({
   outline: OutlineItem[] | null;
   paperIndex: PaperIndex | null;
   xray?: PaperXRay | null;
+  examSheet?: ExamSheet | null;
   highlights: Highlight[];
   currentPage: number;
   renderCrop: (page: number, rect: Rect) => Promise<string | null>;
@@ -192,6 +196,45 @@ export function PaperJumpPalette({
       });
     }
 
+    if (examSheet) {
+      for (const t of examSheet.topics) {
+        out.push({
+          id: `etopic:${t.title}:${t.page}`,
+          kind: "exam",
+          badge: t.weight === "high" ? "High" : "Topic",
+          title: t.title,
+          sub: t.summary,
+          page: t.page,
+          search: `exam topic high yield ${t.title} ${t.summary} p.${t.page}`.toLowerCase(),
+        });
+      }
+      for (const f of examSheet.formulas) {
+        if (!f.page) continue;
+        out.push({
+          id: `eform:${f.term}:${f.page}`,
+          kind: "exam",
+          badge: "Def",
+          title: f.term,
+          sub: f.answer,
+          latex: f.latex ?? undefined,
+          page: f.page,
+          search: `formula definition ${f.term} ${f.latex ?? ""} ${f.answer} p.${f.page}`.toLowerCase(),
+        });
+      }
+      for (const tr of examSheet.traps) {
+        if (!tr.page) continue;
+        out.push({
+          id: `etrap:${tr.title}:${tr.page}`,
+          kind: "exam",
+          badge: "Trap",
+          title: tr.title,
+          sub: tr.fix || tr.detail,
+          page: tr.page,
+          search: `trap mistake ${tr.title} ${tr.detail} ${tr.fix} p.${tr.page}`.toLowerCase(),
+        });
+      }
+    }
+
     for (const h of highlights) {
       if (h.kind !== "text" || !h.selected_text) continue;
       out.push({
@@ -205,7 +248,7 @@ export function PaperJumpPalette({
     }
 
     return out.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.page - b.page);
-  }, [highlights, outline, paperIndex, xray]);
+  }, [examSheet, highlights, outline, paperIndex, xray]);
 
   const filtered = useMemo(() => {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -287,7 +330,11 @@ export function PaperJumpPalette({
             setActive(0);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Jump to section, Fig. 2, Eq. (3), symbol, [14], or page #…"
+          placeholder={
+            examSheet
+              ? "Jump to topic, formula, trap, section, highlight, or page #…"
+              : "Jump to section, Fig. 2, Eq. (3), symbol, [14], or page #…"
+          }
           aria-label="Jump inside this paper"
           className="h-7 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted/80"
         />
@@ -328,7 +375,7 @@ export function PaperJumpPalette({
                       className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                         it.kind === "figure" || it.kind === "table" || it.kind === "equation"
                           ? "bg-ink text-on-ink"
-                          : it.kind === "highlight"
+                          : it.kind === "highlight" || (it.kind === "exam" && it.badge === "High")
                             ? "bg-brand text-ink"
                             : "border border-ink/25 bg-panel text-muted"
                       }`}

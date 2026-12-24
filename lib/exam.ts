@@ -1,42 +1,42 @@
-// Exam sessions: practice questions and weak-topic tracking. Shared by the UI
-// and the server.
+// Exam sessions: High-yield Cram Sheet types, confidence tracking, and exam
+// countdown. Zero extra DB tables required (cram sheets cache on
+// documents.meta.exam_sheet).
 
-export type QuestionKind = "mcq" | "short";
+export type ExamSheetTopic = {
+  title: string;
+  weight: "high" | "medium";
+  summary: string;
+  page: number;
+};
 
-export type ExamQuestion = {
-  id: string;
-  kind: QuestionKind;
-  question: string;
-  options?: string[]; // mcq only
-  correct?: number; // mcq only: index into options
-  answer?: string; // short only: model answer
-  explanation: string;
-  topic: string;
-  documentId: string | null;
-  label: string; // "D1"
+export type ExamSheetFormula = {
+  term: string;
+  latex: string | null;
+  answer: string;
   page: number | null;
 };
 
-export type Attempt = { topic: string; score: number; created_at: string };
+export type ExamSheetTrap = {
+  title: string;
+  detail: string;
+  fix: string;
+  page: number | null;
+};
 
-export type TopicStat = { topic: string; attempts: number; accuracy: number; level: "weak" | "improving" | "strong" | "new" };
+export type ExamSheet = {
+  summary: string;
+  topics: ExamSheetTopic[];
+  formulas: ExamSheetFormula[];
+  traps: ExamSheetTrap[];
+  generated_at: string;
+};
 
-// Topics ranked weakest first. Fewer than two answers isn't enough to judge.
-export function topicStats(attempts: Attempt[]): TopicStat[] {
-  const byTopic = new Map<string, number[]>();
-  for (const a of attempts) {
-    const key = a.topic.trim();
-    byTopic.set(key, [...(byTopic.get(key) ?? []), a.score]);
-  }
-  return [...byTopic]
-    .map(([topic, scores]) => {
-      // Recent answers matter most: average the latest five.
-      const recent = scores.slice(0, 5);
-      const accuracy = recent.reduce((s, x) => s + x, 0) / recent.length;
-      const level: TopicStat["level"] = scores.length < 2 ? "new" : accuracy < 0.5 ? "weak" : accuracy < 0.8 ? "improving" : "strong";
-      return { topic, attempts: scores.length, accuracy, level };
-    })
-    .sort((a, b) => (a.level === "new" ? 1 : 0) - (b.level === "new" ? 1 : 0) || a.accuracy - b.accuracy);
+export type TopicConfidence = "unseen" | "shaky" | "solid";
+
+export function nextConfidence(c: TopicConfidence): TopicConfidence {
+  if (c === "unseen") return "shaky";
+  if (c === "shaky") return "solid";
+  return "unseen";
 }
 
 export function daysUntil(date: string | null, today: string): number | null {

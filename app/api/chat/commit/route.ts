@@ -6,7 +6,20 @@ import { keepCited, retrievedKeys } from "@/lib/tutor/keep-cited";
 import { updateLearnerMemory } from "@/lib/tutor/memory";
 import { EMPTY_MEMORY, TUTOR_ACTIONS, type LearnerMemory, type PlanTopic } from "@/lib/types";
 
-const ASKED_ACTIONS = new Set<string>(["ask", "summarize", "context", "simplify"]);
+const ASKED_ACTIONS = new Set<string>([
+  "ask",
+  "summarize",
+  "context",
+  "simplify",
+  "paper_intuition",
+  "paper_math",
+  "paper_critique",
+  "exam_quiz",
+  "exam_model",
+  "exam_traps",
+  "exam_mnemonic",
+  "exam_hint",
+]);
 
 const Body = z.object({
   sessionId: z.uuid(),

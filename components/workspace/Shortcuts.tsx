@@ -30,7 +30,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
   {
     group: "Tools (they slide out on the right; press again to put away)",
     keys: [
-      ["p", "Plan (Paper X-Ray in a paper session, Practice in exam prep)"],
+      ["p", "Plan (Paper X-Ray in papers, Cram Sheet in exam prep)"],
       ["h", "Highlights"],
       ["f", "Files"],
       ["Esc", "Put away a tool that isn't pinned"],
@@ -41,6 +41,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
     keys: [
       ["g", "Jump to any section, figure, equation, symbol or ref (⇧↵ pins it)"],
       ["c", "Capture a figure, table or equation to explain or pin"],
+      ["m", "Recall Mask: hide your PDF highlights to self-test on the page"],
       ["j  k", "Smooth scroll down / up"],
       ["[  ]", "Previous / next open file"],
       ["Alt [", "Jump back to the page you came from"],

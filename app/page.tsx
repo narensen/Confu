@@ -27,9 +27,9 @@ const MODES = [
   },
   {
     tag: "Exam prep",
-    title: "Practise from your own notes",
-    body: "Upload your college notes and past papers. Get exam-style questions written from them, marked instantly, each linked to the page with the answer.",
-    points: ["Multiple choice and short answers, marked", "Weak topics found from your results", "Countdown to the exam"],
+    title: "Master your own notes & past papers",
+    body: "Every uni and professor tests differently. Drop your own slides, notes, and past papers to build active-recall cram sheets, mask highlights right on the PDF, and study with a TA grounded in your syllabus.",
+    points: ["Cram sheets with KaTeX formulas & tap-to-reveal recall blur", "Zero-AI PDF Recall Mask: turn your highlights into occlusion cards", "Oral checks, exam-ready breakdowns & pitfall spotting"],
     mock: <ExamMock />,
   },
   {
